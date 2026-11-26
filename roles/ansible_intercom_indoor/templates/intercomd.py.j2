@@ -102,8 +102,9 @@ m_app_up = Gauge("intercom_indoor_app_up",
                  "Qt-App aktiv laut systemd (1/0)")
 m_tx = Gauge("intercom_indoor_tx_active",
              "Audio-Uplink-Dienst (intercom-audio-tx) aktiv (1/0)")
-m_call = Gauge("intercom_indoor_call_active", "Gespraech aktiv (1/0)")
-m_ringing = Gauge("intercom_indoor_call_ringing", "Klingel-Modus (1/0)")
+m_call_info = Gauge("intercom_indoor_call_info",
+                    "Call state from MQTT (idle/ringing/active/unknown)",
+                    ["state"])
 m_mqtt = Gauge("intercom_indoor_mqtt_connected", "MQTT verbunden (1/0)")
 m_age = Gauge("intercom_indoor_app_state_age_seconds",
               "Alter des letzten App-Reports in s (-1 = nie)")
@@ -117,21 +118,23 @@ m_arestarts = Gauge("intercom_indoor_audio_restarts_total",
                     "Audio-Pipeline-Neustarts seit App-Start")
 m_uptime = Gauge("intercom_indoor_uptime_seconds", "Daemon-Laufzeit in s")
 m_sound_dbfs = Gauge(
-    "intercom_indoor_sound_level_dbfs",
-    "Schallpegel am Innen-Mikrofon (dBFS)")
+    "intercom_indoor_mic_rms_dbfs",
+    "INMP441 microphone RMS level (dBFS)")
 m_sound_spl = Gauge(
-    "intercom_indoor_sound_level_db_spl",
-    "Geschaetzter Schalldruck am Innen-Mikrofon (dB SPL, re 20 uPa)")
+    "intercom_indoor_mic_spl_db",
+    "Estimated sound pressure at the indoor microphone (dB SPL, re 20 uPa)")
 m_sound_peak = Gauge(
-    "intercom_indoor_sound_peak_dbfs", "Spitzenpegel seit Start (dBFS)")
+    "intercom_indoor_mic_peak_dbfs", "INMP441 microphone peak level (dBFS)")
 m_mic_volume = Gauge(
-    "intercom_indoor_mic_volume",
-    "Mikrofon-Empfindlichkeit, wpctl-Skala (linear = v^3)")
+    "intercom_indoor_mic_gain",
+    "Microphone gain, wpctl scale (linear gain = value^3)")
 m_speaker_volume = Gauge(
-    "intercom_indoor_speaker_volume",
-    "Lautstaerke der Tonausgabe (Sink-Volume, wpctl-Skala)")
+    "intercom_indoor_speaker_volume_percent",
+    "Door speaker volume in percent (0-100)")
 m_door_events = Counter("intercom_indoor_door_events_total",
                         "Tuer-Ereignisse (ring/hangup/timeout)", ["event"])
+for _event in ("ring", "hangup", "timeout"):
+    m_door_events.labels(event=_event)
 m_up.set(1)
 
 # --------------------------------------------------------- systemd-Zustaende
@@ -168,8 +171,10 @@ def update_metrics():
         tx_up = _svc_cache["tx"]
     m_app_up.set(1 if app_up else 0)
     m_tx.set(1 if tx_up else 0)
-    m_call.set(1 if call == "active" else 0)
-    m_ringing.set(1 if call == "ringing" else 0)
+    known_states = ("idle", "ringing", "active")
+    state_label = call if call in known_states else "unknown"
+    for _state in known_states + ("unknown",):
+        m_call_info.labels(state=_state).set(1 if _state == state_label else 0)
     m_mqtt.set(1 if mqtt_connected else 0)
     age = time.time() - app["ts"] if app["ts"] else None
     m_age.set(age if age is not None else -1)
@@ -747,7 +752,7 @@ class SpeakerControl(threading.Thread):
             try:
                 data = self._read_live()
                 if data.get("live") and data.get("volume") is not None:
-                    m_speaker_volume.set(data["volume"])
+                    m_speaker_volume.set(data["volume"] * 100.0)
             except Exception as exc:  # noqa: BLE001
                 data = {"volume": None, "node": None, "live": False,
                         "error": str(exc)}
@@ -1298,7 +1303,7 @@ class Handler(BaseHTTPRequestHandler):
             result["ok"] = bool(result.get("live"))
             if result.get("volume") is not None:
                 result["percent"] = int(round(result["volume"] * 100))
-                m_speaker_volume.set(result["volume"])
+                m_speaker_volume.set(result["volume"] * 100.0)
             self._send(200, result)
         else:
             self._send(404, {"error": "not found"})
