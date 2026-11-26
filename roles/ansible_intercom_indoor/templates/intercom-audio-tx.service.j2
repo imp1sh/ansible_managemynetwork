@@ -12,6 +12,10 @@ Wants=network-online.target
 # nicht automatisch).
 User={{ intercom_pipewire_user }}
 Group={{ intercom_pipewire_user }}
+# Audio vor Hintergrundlast (Journal/MQTT/Backup) bevorzugen, aber ohne
+# harte RT-Prioritaet: ein haengender Encoder darf das System nicht
+# blockieren. systemd setzt Nice vor dem Wechsel auf den User.
+Nice={{ intercom_audio_tx_nice }}
 ExecStart=/usr/bin/python3 /opt/intercom/intercom-audio-tx.py
 Restart=always
 RestartSec=2

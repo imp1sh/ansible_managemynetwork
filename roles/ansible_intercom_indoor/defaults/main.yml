@@ -11,6 +11,30 @@ intercom_led_gpio: null
 intercom_audio_tx_host: "fd01:4dd0:28d4::6923"
 intercom_audio_tx_port: 5004
 
+# --- Host-Tuning fuer Latenz/Jitter (Audio + Video) ---
+# Der RPi4-Governor "ondemand" braucht 10-20 ms, um von 600 MHz auf
+# 1,5 GHz hochzutakten. Bei 10-ms-Opus-Frames kommt die Arbeit oft vor
+# dem Hochtakten an -> Jitter. "performance" pinnt alle Kerne auf die
+# Maximalfrequenz (PoE-Geraet, wenige Watt Mehrverbrauch).
+# Leer lassen deaktiviert die Unit.
+intercom_cpu_governor: "performance"
+
+# UDP-Puffer fuer den RTP-Uplink. Der Sender (intercom-audio-tx) laeuft
+# auf diesem Host; rmem betrifft Empfangs-, wmem Sendepuffer. Die
+# Linux-Defaults (212992 Byte) reichen fuer 12 kB/s Opus, der groessere
+# Puffer ist eine Reserve gegen Scheduler-Bursts (praeventiv).
+intercom_net_core_buffer_bytes: 262144
+intercom_net_core_sysctl:
+  net.core.rmem_max: "{{ intercom_net_core_buffer_bytes }}"
+  net.core.rmem_default: "{{ intercom_net_core_buffer_bytes }}"
+  net.core.wmem_max: "{{ intercom_net_core_buffer_bytes }}"
+  net.core.wmem_default: "{{ intercom_net_core_buffer_bytes }}"
+
+# Nice-Prioritaet des Uplink-Senders: Audio wird vor Hintergrundlast
+# (Journal, MQTT, Backup) bedient. Keine harte Echtzeit-Prioritaet,
+# damit ein haengender GStreamer-Prozess das System nicht blockiert.
+intercom_audio_tx_nice: -10
+
 # --- Boot-Konfiguration (config.txt): Overlay fuer INMP441 ---
 # Gleiche Verdrahtung wie an der Tuerstation (GPIO18/19/20, L/R an GND,
 # siehe WIRING.md). Das Overlay erstellt die ALSA-Karte sndrpigooglevoi;

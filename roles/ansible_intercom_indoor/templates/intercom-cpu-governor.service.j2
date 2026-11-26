@@ -1,0 +1,16 @@
+# Managed by Ansible (role ansible_intercom_indoor) - do not edit by hand.
+# RPi4: "ondemand" braucht 10-20 ms bis zur Maximalfrequenz. Der
+# Audio-Pfad arbeitet in 10-ms-Opus-Frames, deshalb vor dem Start der
+# Intercom-Dienste alle Kerne auf die gewaehlte Governor-Stufe setzen.
+[Unit]
+Description=Intercom indoor: CPU frequency governor
+ConditionPathExistsGlob=/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+Before=intercomd.service intercom-audio-tx.service intercom-app.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo {{ intercom_cpu_governor }} | tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null'
+
+[Install]
+WantedBy=multi-user.target

@@ -6,6 +6,9 @@ Conflicts=getty@tty{{ intercom_app_vt }}.service
 
 [Service]
 Type=simple
+# Audio/Video vor Hintergrundlast bevorzugen; keine harte RT-Prio,
+# damit ein haengender GL-/GStreamer-Thread das System nicht blockiert.
+Nice={{ intercom_app_nice }}
 Environment=QT_QPA_PLATFORM=eglfs
 Environment=QSG_RHI_BACKEND=opengl
 Environment=QT_QPA_EGLFS_HIDECURSOR=1

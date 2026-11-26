@@ -16,6 +16,11 @@ intercom_app_build_dir: "{{ intercom_app_install_dir }}/build"
 intercom_app_service_name: intercom-app
 intercom_app_vt: 2
 
+# Nice-Prioritaet der UI/Video-Pipeline: Audio und Bild bleiben unter
+# Last (Journal, MQTT, Deploy) bevorzugt. Der Dienst laeuft als root,
+# daher ist -10 ohne zusaetzliche Capability moeglich.
+intercom_app_nice: -10
+
 # Optionales Latenz-Logging der Video-Pipeline (alle 10 s ins Journal).
 intercom_app_latency_log: false
 

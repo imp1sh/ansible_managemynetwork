@@ -17,7 +17,42 @@
       - pipewire
       - pipewire-alsa
       - wireplumber
+      # RTKit gibt der PipeWire-Session RT-Prioritaet fuer den
+      # Audio-Graph (sonst nur Best-Effort-Scheduling unter Last).
+      - rtkit
     state: present
+
+# ---------------- Host-Tuning: CPU-Governor + UDP-Puffer ----------------
+- name: "Intercom indoor - Apply network latency sysctl settings"
+  ansible.posix.sysctl:
+    name: "{{ sysctl_entry.key }}"
+    value: "{{ sysctl_entry.value }}"
+    sysctl_file: /etc/sysctl.d/99-intercom-latency.conf
+    sysctl_set: true
+    state: present
+    reload: true
+  loop: "{{ intercom_net_core_sysctl | dict2items }}"
+  loop_control:
+    loop_var: sysctl_entry
+  when: intercom_net_core_sysctl | length > 0
+
+- name: "Intercom indoor - CPU governor unit"
+  ansible.builtin.template:
+    src: intercom-cpu-governor.service.j2
+    dest: /etc/systemd/system/intercom-cpu-governor.service
+    owner: root
+    group: root
+    mode: "0644"
+  when: intercom_cpu_governor | length > 0
+  notify: Restart intercom cpu governor
+
+- name: "Intercom indoor - Enable performance CPU governor"
+  ansible.builtin.systemd:
+    name: intercom-cpu-governor.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: intercom_cpu_governor | length > 0
 
 # ---------------- Boot-Konfiguration (config.txt) ----------------
 - name: "Intercom indoor - Manage config.txt overlay (INMP441 mic)"

@@ -1,4 +1,10 @@
 ---
+- name: Restart intercom cpu governor
+  ansible.builtin.systemd:
+    name: intercom-cpu-governor.service
+    state: restarted
+    daemon_reload: true
+
 - name: Restart intercomd
   ansible.builtin.systemd:
     name: intercomd.service
