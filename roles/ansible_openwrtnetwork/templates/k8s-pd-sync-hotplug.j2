@@ -7,6 +7,8 @@
 [ "$ACTION" = "ifup" -o "$ACTION" = "ifupdate" ] || exit 0
 
 POOL_NAME="{{ openwrt_network_k8s_poolname }}"
+POOL_SELECTOR_KEY="{{ openwrt_network_k8s_pool_selector_key }}"
+POOL_SELECTOR_VALUE="{{ openwrt_network_k8s_pool_selector_value }}"
 SUBNET_ID="{{ openwrt_network_k8s_subnetid }}"
 POOL_HOST="{{ openwrt_network_k8s_poolhost }}"
 K8S_API="{{ openwrt_network_k8s_api }}"
@@ -14,6 +16,7 @@ TOKEN_FILE="{{ openwrt_network_k8s_tokenfile }}"
 SNIPPET_DIR="{{ openwrt_network_k8s_snippetdir }}"
 STATE_FILE="/tmp/cilium-pd-sync-gua-prefix"
 LAN_DEV="{{ openwrt_network_k8s_landevice }}"
+STATIC_LB_PREFIXES="{{ openwrt_network_k8s_static_lb_prefixes | join(' ') }}"
 
 TOKEN=$(cat "$TOKEN_FILE" 2>/dev/null)
 [ -z "$TOKEN" ] && logger -t pd-sync "No token found at $TOKEN_FILE" && exit 0
@@ -37,9 +40,16 @@ GUA_PFX="${GUA_BASE}:${SUBNET_ID}:${POOL_HOST}::/120"
 # rebuild them instead of dropping runtime-only nftables state.
 EXPECTED_RAW_PREROUTING="ip6 daddr ${GUA_PFX} notrack
 ip6 saddr ${GUA_PFX} notrack"
-EXPECTED_RAW_OUTPUT="$EXPECTED_RAW_PREROUTING"
 EXPECTED_FORWARD="iifname \"${LAN_DEV}\" oifname \"${WAN_DEV}\" ip6 saddr ${GUA_PFX} accept
 iifname \"${WAN_DEV}\" oifname \"${LAN_DEV}\" ip6 daddr ${GUA_PFX} accept"
+for p in ${STATIC_LB_PREFIXES}; do
+    EXPECTED_RAW_PREROUTING="${EXPECTED_RAW_PREROUTING}
+ip6 daddr ${p} notrack
+ip6 saddr ${p} notrack"
+    EXPECTED_FORWARD="${EXPECTED_FORWARD}
+iifname \"${LAN_DEV}\" oifname \"${LAN_DEV}\" ip6 daddr ${p} accept"
+done
+EXPECTED_RAW_OUTPUT="$EXPECTED_RAW_PREROUTING"
 
 OLD_PFX=$(cat "$STATE_FILE" 2>/dev/null)
 
@@ -62,6 +72,13 @@ if nft list chain inet fw4 forward 2>/dev/null | grep -q "$GUA_PFX" \
    && nft list chain inet fw4 raw_output 2>/dev/null | grep -q "$GUA_PFX"; then
     RULES_OK=1
 fi
+for p in ${STATIC_LB_PREFIXES}; do
+    if ! nft list chain inet fw4 forward 2>/dev/null | grep -q "$p" \
+       || ! nft list chain inet fw4 raw_prerouting 2>/dev/null | grep -q "$p" \
+       || ! nft list chain inet fw4 raw_output 2>/dev/null | grep -q "$p"; then
+        RULES_OK=0
+    fi
+done
 
 # Skip only if prefix, route, persistent snippets and live rules are all in sync.
 [ "$OLD_PFX" = "$GUA_PFX" ] && [ "$SNIPPETS_OK" = "1" ] && [ "$ROUTE_OK" = "1" ] && [ "$RULES_OK" = "1" ] && exit 0
@@ -121,7 +138,7 @@ POST_STATUS=$(curl -sk -o /dev/null -w "%{http_code}" -X POST \
     -H "Authorization: Bearer ${TOKEN}" \
     -H "Content-Type: application/json" \
     "https://${K8S_API}/apis/cilium.io/v2/ciliumloadbalancerippools" \
-    -d "{\"apiVersion\":\"cilium.io/v2\",\"kind\":\"CiliumLoadBalancerIPPool\",\"metadata\":{\"name\":\"${POOL_NAME}\"},\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}]}}")
+    -d "{\"apiVersion\":\"cilium.io/v2\",\"kind\":\"CiliumLoadBalancerIPPool\",\"metadata\":{\"name\":\"${POOL_NAME}\"},\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}],\"serviceSelector\":{\"matchLabels\":{\"${POOL_SELECTOR_KEY}\":\"${POOL_SELECTOR_VALUE}\"}}}}")
 
 case "$POST_STATUS" in
     200|201|202)
@@ -133,7 +150,7 @@ case "$POST_STATUS" in
             -H "Authorization: Bearer ${TOKEN}" \
             -H "Content-Type: application/merge-patch+json" \
             "https://${K8S_API}/apis/cilium.io/v2/ciliumloadbalancerippools/${POOL_NAME}" \
-            -d "{\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}]}}")
+            -d "{\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}],\"serviceSelector\":{\"matchLabels\":{\"${POOL_SELECTOR_KEY}\":\"${POOL_SELECTOR_VALUE}\"}}}}")
         case "$PATCH_STATUS" in
             200|202)
                 API_RESULT="patched"

@@ -34,6 +34,14 @@ openwrt_network_k8s_api_token: ""
 openwrt_network_k8s_subnetid: "20"
 openwrt_network_k8s_api: ""
 openwrt_network_k8s_poolname: "junicluster0-lb-pool-gua"
+# Label selector written into the pool's spec.serviceSelector. It must match
+# the GUA Gateway Service label; otherwise this pool also matches ULA services
+# and can steal their LoadBalancer IPs.
+openwrt_network_k8s_pool_selector_key: "lb-ipam-pool"
+openwrt_network_k8s_pool_selector_value: "gua"
+# Static LB prefixes that are not synced from the PD but need the same
+# notrack/forward treatment. Example: the cluster's ULA LB prefix.
+openwrt_network_k8s_static_lb_prefixes: []
 openwrt_network_k8s_waninterface: "wan6"
 openwrt_network_k8s_landevice: "br-lan"
 openwrt_network_k8s_tokenfile: "/etc/cilium-pd-sync/token"

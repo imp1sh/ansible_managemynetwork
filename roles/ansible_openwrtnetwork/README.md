@@ -564,7 +564,9 @@ end-to-end IPv6 for `Service.type: LoadBalancer` without NAT.
    (`<PD>:<subnetid>:<poolhost>::/120`) from the PD prefix. With the default
    layout this /120 is inside the user100 LAN /64; use a different subnetid or
    poolhost if you need another /64
-4. The script patches the `CiliumLoadBalancerIPPool` CRD via the Kubernetes API
+4. The script creates or patches the `CiliumLoadBalancerIPPool` CRD via the
+   Kubernetes API, including a `serviceSelector` that restricts the pool to
+   services labeled `lb-ipam-pool: gua`
 5. Cilium assigns new GUA IPs to services and emits NDP advertisements
 6. The script also updates the route and writes persistent fw4 nftables
    snippets (notrack + forward) for the GUA LB /120. The snippets are loaded
@@ -585,6 +587,9 @@ with addresses already in use.
 | `openwrt_network_k8s_api_token` | `""` | ServiceAccount bearer token for the K8s API |
 | `openwrt_network_k8s_subnetid` | `"20"` | Fixed subnet ID inserted as the 4th hextet of the LB range (hex); must match the intended LAN /64 (e.g. `0` for user100 in the fwofden0 setup) |
 | `openwrt_network_k8s_poolname` | `"junicluster0-lb-pool-gua"` | Name of the CiliumLoadBalancerIPPool CRD to create/update |
+| `openwrt_network_k8s_pool_selector_key` | `"lb-ipam-pool"` | Label key in the pool's `serviceSelector` |
+| `openwrt_network_k8s_pool_selector_value` | `"gua"` | Label value; must match the GUA Gateway Service label |
+| `openwrt_network_k8s_static_lb_prefixes` | `[]` | Extra IPv6 LB prefixes (for example the static ULA pool) that get the same notrack/forward treatment in the pd-sync snippets; they are not synced to Kubernetes |
 | `openwrt_network_k8s_waninterface` | `"wan6"` | OpenWRT interface to watch for PD events |
 | `openwrt_network_k8s_landevice` | `"br-lan"` | LAN device to route the GUA LB /120 to |
 | `openwrt_network_k8s_tokenfile` | `"/etc/cilium-pd-sync/token"` | Path to the token file on OpenWRT |
@@ -646,10 +651,24 @@ openwrt_network_k8s_api_token: !vault |
   ...
 openwrt_network_k8s_subnetid: "20"
 openwrt_network_k8s_poolname: "junicluster0-lb-pool-gua"
+openwrt_network_k8s_pool_selector_key: "lb-ipam-pool"
+openwrt_network_k8s_pool_selector_value: "gua"
 ```
 
 ### Notes
 
+- The GUA pool is created with
+  `spec.serviceSelector.matchLabels.lb-ipam-pool=gua`. Without this selector
+  the pool matches every LoadBalancer service and can allocate GUA addresses
+  to ULA services (for example, the ULA Gateway). Keep the value in sync with
+  the `lb-ipam-pool` label on the GUA Gateway Service.
+- The ULA and RFC1918 pools are not managed by this role. In the reference
+  setup they are static `CiliumLoadBalancerIPPool` objects managed by Flux,
+  with their own selectors (`lb-ipam-pool: ula`, `lb-ipam-pool: rfc1918`) and
+  matching Service labels. This role only adds the optional
+  `openwrt_network_k8s_static_lb_prefixes` entries to the pd-sync nftables
+  snippets so those non-PD prefixes get the same notrack/forward treatment as
+  the dynamic GUA range.
 - The role ensures `curl` is installed on OpenWRT (required for API calls)
 - The hotplug script writes persistent nftables snippets under
   `openwrt_network_k8s_snippetdir`. The snippets are referenced from
@@ -700,7 +719,7 @@ current GUA prefix:
 
 ```bash
 kubectl get ciliumloadbalancerippools
-kubectl get ciliumloadbalancerippools <poolname> -o jsonpath='{.spec.blocks}'
+kubectl get ciliumloadbalancerippools <poolname> -o jsonpath='{.spec.blocks}{"\n"}{.spec.serviceSelector}'
 ```
 
 Verify that services have GUA IPs assigned:
