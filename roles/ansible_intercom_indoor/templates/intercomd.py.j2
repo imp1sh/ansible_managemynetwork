@@ -9,7 +9,8 @@
 #                       Pipeline-Neustarts, Laufzeit) als Teilmenge
 #       - GET  /state   NUR direkt (500-ms-Polling der App)
 #   * WebGUI (/), Prometheus-Exporter (/metrics), Status-API (/api/status),
-#     Ereignis-Log (/api/events) und App-Neustart (/api/app/restart):
+#     Ereignis-Log (/api/events), App-Neustart (/api/app/restart) und
+#     1-kHz-Testton (/api/speaker/test):
 #       oeffentlich erreichbar via traefik0 mit LAN-Allowlist
 #       (https://intercombasement.t.libcom.de)
 #   * Bind ausschliesslich 127.0.0.1 — von aussen nur durch traefik0.
@@ -28,6 +29,7 @@ import struct
 import subprocess
 import threading
 import time
+import wave
 
 import paho.mqtt.client as mqtt
 from prometheus_client import (CONTENT_TYPE_LATEST, Counter, Gauge,
@@ -628,6 +630,8 @@ class SpeakerControl(threading.Thread):
         self._cache = {"volume": None, "node": None, "live": False,
                        "error": "kein Abruf"}
         self._cache_ts = 0.0
+        self._test_lock = threading.Lock()
+        self._test_proc = None
 
     def _session_cmd(self, prog, args):
         runuser = shutil.which("runuser") or "/usr/sbin/runuser"
@@ -642,6 +646,65 @@ class SpeakerControl(threading.Thread):
             return r.returncode, (r.stdout or "") + (r.stderr or "")
         except Exception as exc:  # noqa: BLE001
             return 127, str(exc)
+
+    def _ensure_test_tone(self):
+        """1-kHz-WAV (2 s, 48 kHz stereo) im intercom-HOME erzeugen."""
+        path = os.path.join(SPEAKER_HOME, "test_tone.wav")
+        try:
+            if os.path.getsize(path) > 1000:
+                return path
+        except OSError:
+            pass
+        rate = 48000
+        frames = bytearray()
+        for i in range(rate * 2):
+            v = int(32767 * 0.2 * math.sin(2 * math.pi * 1000 * i / rate))
+            frames += struct.pack("<hh", v, v)
+        tmp = path + ".tmp"
+        with wave.open(tmp, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(frames)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        try:
+            pwent = pwd.getpwnam(SPEAKER_USER)
+            os.chown(path, pwent.pw_uid, pwent.pw_gid)
+        except Exception:  # noqa: BLE001
+            pass
+        return path
+
+    def play_test_tone(self):
+        """1 kHz, 2 s, über aecsink -> AEC -> Innen-Lautsprecher.
+
+        pw-play ist ein nativer PipeWire-Client und kann parallel zur
+        ALSA-Wiedergabe der App in aec.sink spielen (alssink/gst-launch
+        blockiert, weil die App das ALSA-PCM hält). aec.sink ist derselbe
+        Sink wie der App-Downlink; die AEC-Referenz bleibt konsistent.
+        """
+        if not SPEAKER_ENABLED:
+            return {"ok": False, "error": "Lautsprecher-Steuerung deaktiviert"}
+        with self._test_lock:
+            if self._test_proc and self._test_proc.poll() is None:
+                return {"ok": False, "error": "Testton läuft bereits"}
+            player = shutil.which("pw-play")
+            if not player:
+                return {"ok": False, "error": "pw-play nicht gefunden"}
+            try:
+                path = self._ensure_test_tone()
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": "Testton-Datei: %s" % exc}
+            cmd = self._session_cmd(player, ["--target", "aec.sink", path])
+            try:
+                proc = subprocess.Popen(
+                    cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
+            self._test_proc = proc
+            threading.Thread(target=proc.wait, daemon=True).start()
+            return {"ok": True, "duration_ms": 2000, "frequency_hz": 1000}
 
     def _discover(self):
         """Node-ID der Senke suchen (Sinks-Sektion, IDs wechseln)."""
@@ -869,10 +932,12 @@ footer { color:var(--dim); font-size:12px; padding:14px 22px;
     </div>
     <button id="btn-spk" onclick="speakerSet()">&#10003; Speichern</button>
     <button id="btn-spk-def" onclick="speakerDefault()">Standard</button>
+    <button id="btn-spk-test" onclick="speakerTest()">&#9654; Testton</button>
   </div>
   <div class="mic-note">100 % = voller Ausgangspegel (wirkt live auf die
     Wiedergabe am Innen-Lautsprecher; zus&auml;tzlich regelt die
-    Lautst&auml;rke-Taste am Touchscreen die App-Wiedergabe).</div>
+    Lautst&auml;rke-Taste am Touchscreen die App-Wiedergabe).
+    Testton: 1 kHz f&uuml;r 2 s &uuml;ber den AEC-Sink.</div>
 
   <h2>T&uuml;r-Ereignisse (seit Neustart)</h2>
   <table id="tbl-events"><thead><tr>
@@ -1101,6 +1166,22 @@ function speakerDefault() {
   speakerSet();
 }
 
+async function speakerTest() {
+  const btn = document.getElementById('btn-spk-test');
+  btn.disabled = true;
+  document.getElementById('toast').textContent = '';
+  try {
+    const r = await fetch('/api/speaker/test', {method: 'POST'});
+    const j = await r.json();
+    document.getElementById('toast').textContent = j.ok
+      ? 'Testton: 1 kHz für 2 s'
+      : 'Testton: ' + (j.error || 'Fehler');
+  } catch (e) {
+    document.getElementById('toast').textContent = 'Testton-Fehler: ' + e;
+  }
+  btn.disabled = false;
+}
+
 refresh();
 setInterval(refresh, 5000);
 refreshLevel();
@@ -1282,6 +1363,14 @@ class Handler(BaseHTTPRequestHandler):
             if result.get("volume") is not None:
                 m_mic_volume.set(result["volume"])
             self._send(200, result)
+        elif path == "/api/speaker/test":
+            # 1-kHz-Testton am Innen-Lautsprecher abspielen.
+            if not SPEAKER:
+                self._send(503, {"ok": False,
+                                 "error": "Lautsprecher-Steuerung deaktiviert"})
+                return
+            result = SPEAKER.play_test_tone()
+            self._send(200 if result.get("ok") else 409, result)
         elif path == "/api/speaker":
             # Lautstaerke der Tonausgabe setzen (Body: {"volume": 0.8}).
             if not SPEAKER:
