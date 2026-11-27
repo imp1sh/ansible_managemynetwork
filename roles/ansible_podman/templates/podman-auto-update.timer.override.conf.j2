@@ -1,0 +1,13 @@
+# Managed by Ansible - role imp1sh.ansible_managemynetwork.ansible_podman
+# Drop-in for the distro-shipped podman-auto-update.timer. Do not edit by hand.
+[Timer]
+{% if podman_auto_update_oncalendar is not none %}
+OnCalendar=
+OnCalendar={{ podman_auto_update_oncalendar }}
+{% endif %}
+{% if podman_auto_update_randomized_delay_sec is not none %}
+RandomizedDelaySec={{ podman_auto_update_randomized_delay_sec }}
+{% endif %}
+{% if podman_auto_update_persistent is not none %}
+Persistent={{ podman_auto_update_persistent | bool | lower }}
+{% endif %}

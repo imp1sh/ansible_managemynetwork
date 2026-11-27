@@ -194,6 +194,41 @@ Optional tuning keys: `stop_timeout` (default 10), `start_timeout` (default
 host device nodes (`/dev/kfd`, `/dev/dri`), supplemental groups (`video`,
 `render`), large `/dev/shm`, and relaxed seccomp.
 
+## Auto-update timer
+
+Podman's `podman-auto-update.timer` is enabled per host with:
+
+```yaml
+podman_auto_update_enabled: true
+```
+
+Containers participate by carrying the `io.containers.autoupdate` label; the
+role only enables the distro-shipped timer and lets `podman auto-update` compare
+registry digests and restart the affected systemd/Quadlet units. Containers
+without the label are untouched.
+
+The timer's schedule is the package default unless overridden. Overrides are
+written to `/etc/systemd/system/podman-auto-update.timer.d/override.conf` and the
+timer is restarted; setting all three variables back to `null` removes the
+drop-in.
+
+| Variable | Default | Meaning |
+| - | - | - |
+| `podman_auto_update_oncalendar` | `null` (package default, usually `daily`) | systemd `OnCalendar=` expression, e.g. `hourly`, `*-*-* 04:00:00`, `*-*-* 00/6:00:00`. |
+| `podman_auto_update_randomized_delay_sec` | `null` (package default, usually `900`) | `RandomizedDelaySec=`; keep it below the interval. |
+| `podman_auto_update_persistent` | `null` (package default, usually `true`) | `Persistent=`; run a missed activation after boot. |
+
+Example: check for new images every hour with up to 5 minutes of jitter:
+
+```yaml
+podman_auto_update_enabled: true
+podman_auto_update_oncalendar: "hourly"
+podman_auto_update_randomized_delay_sec: 300
+```
+
+The timer is host-wide; `podman auto-update` has no per-container filter, so all
+labelled containers are checked on the same schedule.
+
 ## System prune timer
 
 Container-image-building workloads (notably Gitea ActRunner pipelines) fill

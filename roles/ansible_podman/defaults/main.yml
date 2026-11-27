@@ -16,6 +16,14 @@ podman_deploypath_initscript: "{{ podman_deployroot }}etc/init.d"
 # containers carrying the io.containers.autoupdate=label against the registry
 # (digest comparison) on the timer's schedule. Off by default; opt in per host.
 podman_auto_update_enabled: false
+# Optional overrides for the distro-shipped podman-auto-update.timer. The role
+# writes them to a systemd drop-in and restarts the timer. null keeps the
+# package default (usually OnCalendar=daily, RandomizedDelaySec=900,
+# Persistent=true). Set e.g. podman_auto_update_oncalendar: "hourly" for more
+# frequent checks; keep the randomized delay below the interval.
+podman_auto_update_oncalendar: null
+podman_auto_update_randomized_delay_sec: null
+podman_auto_update_persistent: null
 
 # Periodically run `podman system prune` to reclaim disk eaten by dangling
 # images, exited containers, unused networks and build cache — the typical

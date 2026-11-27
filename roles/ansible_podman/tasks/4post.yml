@@ -47,14 +47,48 @@
         - not _port_part.startswith('[::1]')
         - _host_port | length > 0
 
-- name: "MMN Podman - Enable podman auto-update timer"
-  ansible.builtin.systemd:
-    name: podman-auto-update.timer
-    state: started
-    enabled: true
+- name: "MMN Podman - Manage podman auto-update timer"
   when:
     - ansible_distribution != "OpenWrt"
     - podman_auto_update_enabled | default(false) | bool
+  block:
+    - name: "MMN Podman - Enable podman auto-update timer"
+      ansible.builtin.systemd:
+        name: podman-auto-update.timer
+        state: started
+        enabled: true
+
+    - name: "MMN Podman - Create podman-auto-update.timer drop-in directory"
+      ansible.builtin.file:
+        path: /etc/systemd/system/podman-auto-update.timer.d
+        state: directory
+        mode: "0755"
+      when: >-
+        podman_auto_update_oncalendar is not none or
+        podman_auto_update_randomized_delay_sec is not none or
+        podman_auto_update_persistent is not none
+
+    - name: "MMN Podman - Deploy podman-auto-update.timer drop-in"
+      ansible.builtin.template:
+        src: podman-auto-update.timer.override.conf.j2
+        dest: /etc/systemd/system/podman-auto-update.timer.d/override.conf
+        mode: "0644"
+      notify: Restart podman auto update timer
+      when: >-
+        podman_auto_update_oncalendar is not none or
+        podman_auto_update_randomized_delay_sec is not none or
+        podman_auto_update_persistent is not none
+
+- name: "MMN Podman - Remove podman-auto-update.timer drop-in when no overrides are set"
+  ansible.builtin.file:
+    path: /etc/systemd/system/podman-auto-update.timer.d/override.conf
+    state: absent
+  notify: Restart podman auto update timer
+  when:
+    - ansible_distribution != "OpenWrt"
+    - podman_auto_update_oncalendar is none
+    - podman_auto_update_randomized_delay_sec is none
+    - podman_auto_update_persistent is none
 
 - name: "MMN Podman - Deploy podman-system-prune units"
   when:

@@ -12,3 +12,12 @@
     name: podman-system-prune.timer
     state: restarted
     daemon_reload: true
+
+- name: Restart podman auto update timer
+  ansible.builtin.systemd:
+    name: podman-auto-update.timer
+    state: restarted
+    daemon_reload: true
+  when:
+    - not podman_runimagebuilder | default(false) | bool
+    - podman_auto_update_enabled | default(false) | bool
