@@ -58,8 +58,8 @@ dnsdist_adblock_enable: false
 dnsdist_adblock_lists:
   - name: "StevenBlack_Porn"
     url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn/hosts"
-  - name: "Phishing_blocklistproject"
-    url: "https://blocklistproject.github.io/Lists/phishing.txt"
+  - name: "Phishing_NetAPI"
+    url: "https://netapi.com/api2/netapi-compromised-domains-short-hosts.txt"
   - name: "Spam_StevenBlack"
     url: "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
   - name: "Spam_adaway"
