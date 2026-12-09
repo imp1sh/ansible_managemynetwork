@@ -131,49 +131,95 @@ fi
 # Create or update the GUA CiliumLoadBalancerIPPool.
 # Try POST first (creates the pool), fall back to PATCH (updates if it exists).
 # Capture HTTP status to distinguish auth failures from other errors.
-API_RESULT=""
-API_DETAIL=""
+sync_pool() {
+    API_RESULT=""
+    API_DETAIL=""
 
-POST_STATUS=$(curl -sk -o /dev/null -w "%{http_code}" -X POST \
-    -H "Authorization: Bearer ${TOKEN}" \
-    -H "Content-Type: application/json" \
-    "https://${K8S_API}/apis/cilium.io/v2/ciliumloadbalancerippools" \
-    -d "{\"apiVersion\":\"cilium.io/v2\",\"kind\":\"CiliumLoadBalancerIPPool\",\"metadata\":{\"name\":\"${POOL_NAME}\"},\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}],\"serviceSelector\":{\"matchLabels\":{\"${POOL_SELECTOR_KEY}\":\"${POOL_SELECTOR_VALUE}\"}}}}")
+    POST_STATUS=$(curl -sk --connect-timeout 5 --max-time 15 -o /dev/null -w "%{http_code}" -X POST \
+        -H "Authorization: Bearer ${TOKEN}" \
+        -H "Content-Type: application/json" \
+        "https://${K8S_API}/apis/cilium.io/v2/ciliumloadbalancerippools" \
+        -d "{\"apiVersion\":\"cilium.io/v2\",\"kind\":\"CiliumLoadBalancerIPPool\",\"metadata\":{\"name\":\"${POOL_NAME}\"},\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}],\"serviceSelector\":{\"matchLabels\":{\"${POOL_SELECTOR_KEY}\":\"${POOL_SELECTOR_VALUE}\"}}}}")
 
-case "$POST_STATUS" in
-    200|201|202)
-        API_RESULT="created"
-        ;;
-    409)
-        # Pool already exists - patch it instead
-        PATCH_STATUS=$(curl -sk -o /dev/null -w "%{http_code}" -X PATCH \
-            -H "Authorization: Bearer ${TOKEN}" \
-            -H "Content-Type: application/merge-patch+json" \
-            "https://${K8S_API}/apis/cilium.io/v2/ciliumloadbalancerippools/${POOL_NAME}" \
-            -d "{\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}],\"serviceSelector\":{\"matchLabels\":{\"${POOL_SELECTOR_KEY}\":\"${POOL_SELECTOR_VALUE}\"}}}}")
-        case "$PATCH_STATUS" in
-            200|202)
-                API_RESULT="patched"
-                ;;
-            *)
-                API_RESULT="failed"
-                API_DETAIL="PATCH returned HTTP ${PATCH_STATUS}"
-                ;;
-        esac
-        ;;
-    401|403)
-        API_RESULT="failed"
-        API_DETAIL="token rejected (HTTP ${POST_STATUS})"
-        ;;
-    *)
-        API_RESULT="failed"
-        API_DETAIL="POST returned HTTP ${POST_STATUS}"
-        ;;
-esac
+    case "$POST_STATUS" in
+        200|201|202)
+            API_RESULT="created"
+            ;;
+        409)
+            # Pool already exists - patch it instead
+            PATCH_STATUS=$(curl -sk --connect-timeout 5 --max-time 15 -o /dev/null -w "%{http_code}" -X PATCH \
+                -H "Authorization: Bearer ${TOKEN}" \
+                -H "Content-Type: application/merge-patch+json" \
+                "https://${K8S_API}/apis/cilium.io/v2/ciliumloadbalancerippools/${POOL_NAME}" \
+                -d "{\"spec\":{\"allowFirstLastIPs\":\"No\",\"blocks\":[{\"cidr\":\"${GUA_PFX}\"}],\"serviceSelector\":{\"matchLabels\":{\"${POOL_SELECTOR_KEY}\":\"${POOL_SELECTOR_VALUE}\"}}}}")
+            case "$PATCH_STATUS" in
+                200|202)
+                    API_RESULT="patched"
+                    ;;
+                *)
+                    API_RESULT="failed"
+                    API_DETAIL="PATCH returned HTTP ${PATCH_STATUS}"
+                    ;;
+            esac
+            ;;
+        401|403)
+            API_RESULT="failed"
+            API_DETAIL="token rejected (HTTP ${POST_STATUS})"
+            ;;
+        *)
+            API_RESULT="failed"
+            API_DETAIL="POST returned HTTP ${POST_STATUS}"
+            ;;
+    esac
 
+    [ "$API_RESULT" != "failed" ]
+}
+
+# A PD rotation at boot can fire before the Kubernetes API is reachable (the
+# firewall is still reloading, the LAN/VIP is not up yet, ...). A one-shot API
+# call would then leave the pool on the old prefix until the next WAN event, so
+# retry in the background until this prefix is committed. The worker aborts if
+# the PD prefix changes again: the newer hotplug run then owns the sync.
+sync_pool
 if [ "$API_RESULT" = "failed" ]; then
-    logger -t pd-sync "FAILED to update pool ${POOL_NAME}: ${API_DETAIL}. Prefix ${GUA_PFX} not synced to Kubernetes."
-    exit 1
+    logger -t pd-sync "Pool update failed: ${API_DETAIL}; retrying in background"
+    (
+        attempt=0
+        delay={{ openwrt_network_k8s_retry_delay }}
+        max_delay={{ openwrt_network_k8s_retry_max_delay }}
+        while :; do
+            attempt=$((attempt + 1))
+            sleep "$delay"
+
+            # Another (newer) run already synced this prefix.
+            [ "$(cat "$STATE_FILE" 2>/dev/null)" = "$GUA_PFX" ] && exit 0
+
+            # Re-derive the current prefix and stop if it changed.
+            . /lib/functions/network.sh
+            network_flush_cache
+            network_find_wan6 RETRY_WAN_IF
+            network_get_prefix6 RETRY_WAN_PFX "${RETRY_WAN_IF}"
+            RETRY_BASE=$(echo "${RETRY_WAN_PFX}" | cut -d: -f1-3)
+            RETRY_PFX="${RETRY_BASE}:${SUBNET_ID}:${POOL_HOST}::/120"
+            if [ "${RETRY_PFX}" != "${GUA_PFX}" ]; then
+                logger -t pd-sync "PD prefix changed during retry (${GUA_PFX} -> ${RETRY_PFX}); stopping retry worker"
+                exit 0
+            fi
+
+            if sync_pool; then
+                echo "$GUA_PFX" > "$STATE_FILE"
+                logger -t pd-sync "Pool ${POOL_NAME} ${API_RESULT} with ${GUA_PFX} after ${attempt} retries"
+                exit 0
+            fi
+
+            logger -t pd-sync "Pool update retry ${attempt} failed: ${API_DETAIL}"
+            if [ "$delay" -lt "$max_delay" ]; then
+                delay=$((delay + {{ openwrt_network_k8s_retry_delay }}))
+                [ "$delay" -gt "$max_delay" ] && delay="$max_delay"
+            fi
+        done
+    ) >/dev/null 2>&1 &
+    exit 0
 fi
 
 echo "$GUA_PFX" > "$STATE_FILE"

@@ -48,6 +48,12 @@ openwrt_network_k8s_tokenfile: "/etc/cilium-pd-sync/token"
 # Directory for the persistent fw4 include snippets written by the hotplug
 # script. The firewall role must reference them via openwrt_firewall_includes.
 openwrt_network_k8s_snippetdir: "/etc/cilium-pd-sync"
+# When the Kubernetes API is not reachable during a PD event (for example at
+# boot or while fw4 reloads), the hotplug script keeps retrying the pool update
+# in the background. The delay starts at retry_delay seconds and grows by that
+# amount per failed attempt, capped at retry_max_delay seconds.
+openwrt_network_k8s_retry_delay: 5
+openwrt_network_k8s_retry_max_delay: 60
 # Deprecated: the rules are no longer put into a single runtime chain.
 # Kept for backwards compatibility with existing host/group vars.
 openwrt_network_k8s_chainname: "k8s_lb"

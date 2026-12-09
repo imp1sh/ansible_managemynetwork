@@ -594,6 +594,8 @@ with addresses already in use.
 | `openwrt_network_k8s_landevice` | `"br-lan"` | LAN device to route the GUA LB /120 to |
 | `openwrt_network_k8s_tokenfile` | `"/etc/cilium-pd-sync/token"` | Path to the token file on OpenWRT |
 | `openwrt_network_k8s_snippetdir` | `"/etc/cilium-pd-sync"` | Directory for the persistent fw4 include snippets |
+| `openwrt_network_k8s_retry_delay` | `5` | Initial delay (seconds) before retrying a failed pool API update; also the backoff increment |
+| `openwrt_network_k8s_retry_max_delay` | `60` | Maximum delay (seconds) between pool API retries |
 | `openwrt_network_k8s_chainname` | `"k8s_lb"` | Deprecated, no effect; rules now use fw4 include snippets |
 | `openwrt_network_k8s_hotplug_script` | `"/etc/hotplug.d/iface/99-cilium-pd-sync"` | Path to the hotplug script |
 
@@ -681,6 +683,13 @@ openwrt_network_k8s_pool_selector_value: "gua"
 - The script is idempotent: it rewrites the snippets and route if they are
   missing, verifies that the rules are present in the live fw4 chains, and
   only triggers an fw4 reload when something actually changed or is missing
+- The pool API update is retried in the background when the Kubernetes API is
+  not reachable yet (for example at boot or during an fw4 reload). The delay
+  starts at `openwrt_network_k8s_retry_delay` seconds (default 5) and is capped
+  at `openwrt_network_k8s_retry_max_delay` (default 60). The worker stops when
+  the PD prefix changes again (a newer hotplug run owns the sync) or when
+  another run already committed the same prefix. Check `logread | grep pd-sync`
+  for the attempts.
 - The script runs once during deployment to set up the pool, route, and firewall
   rules immediately — not just on the next PD rotation
 - The subnetid/poolhost must not collide with addresses already in use. If you
