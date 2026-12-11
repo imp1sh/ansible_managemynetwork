@@ -63,6 +63,19 @@ RECOVER_AEC = 1         # 1 hoerbare Probe -> zurueck auf aecsrc
                         # (kurz halten: waehrend rawmic laeuft, wuerde
                         #  der eigene Lautsprecher als Echo zurueckgehen)
 
+# --- Uplink-Ziel (2026-11-28, intercomd v2: Anklopfen) --------------------
+# Standard: der Rollen-Default (intercom_audio_tx_host — DNS-Name der ersten
+# Tuerstation). intercomd ueberschreibt das Ziel pro Anruf: Beim Annehmen
+# eines anklopfenden Anrufs schreibt es die Zieldatei nach
+# /run/intercom/tx-target, die der Dienst als optionales EnvironmentFile
+# einliest (intercom-audio-tx.service). Ohne die Datei gilt dieser Default.
+TX_HOST = os.environ.get("INTERCOM_TX_HOST", "{{ intercom_audio_tx_host }}")
+try:
+    TX_PORT = int(os.environ.get("INTERCOM_TX_PORT",
+                                 "{{ intercom_audio_tx_port }}"))
+except ValueError:
+    TX_PORT = {{ intercom_audio_tx_port }}
+
 
 def build_pipeline(device):
     # WICHTIG: Die INMP441 liefert ihr Signal je nach L/R-Verdrahtung auf
@@ -82,8 +95,8 @@ def build_pipeline(device):
         "volume", "volume={{ intercom_audio_tx_volume }}", "!",
         "opusenc", "bitrate=32000", "frame-size=10", "audio-type=voice", "!",
         "rtpopuspay", "pt=96", "!",
-        "udpsink", "host={{ intercom_audio_tx_host }}",
-        "port={{ intercom_audio_tx_port }}", "sync=false",
+        "udpsink", "host=" + TX_HOST,
+        "port=" + str(TX_PORT), "sync=false",
     ]
 
 

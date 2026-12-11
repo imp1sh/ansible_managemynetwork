@@ -16,6 +16,10 @@ Group={{ intercom_pipewire_user }}
 # harte RT-Prioritaet: ein haengender Encoder darf das System nicht
 # blockieren. systemd setzt Nice vor dem Wechsel auf den User.
 Nice={{ intercom_audio_tx_nice }}
+# Uplink-Ziel pro Anruf uebersteuerbar (intercomd v2 / Anklopfen): die Datei
+# schreibt intercomd beim Annehmen eines anklopfenden Anrufs; das führende
+# '-' macht sie optional (ohne sie gilt der eingebaute Default).
+EnvironmentFile=-/run/intercom/tx-target
 ExecStart=/usr/bin/python3 /opt/intercom/intercom-audio-tx.py
 Restart=always
 RestartSec=2

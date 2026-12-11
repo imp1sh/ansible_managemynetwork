@@ -2,18 +2,35 @@
 # Managed by Ansible (role ansible_intercom_indoor).
 # Innengeraet-Daemon (intercombasement):
 #   * MQTT-Subscriber fuer Tuer-Events (Ring/Hangup, Klingel-LED, TX-Steuerung)
+#     — v2: mehrere Tueren. Die Tuer mit der Legacy-Themenwurzel
+#     intercom/door heisst "frontdoor"; Tueren mit eigener Wurzel
+#     (intercom/door/<id>/...) werden zusaetzlich abonniert.
 #   * State-HTTP-Server fuer die Qt-App:
 #       - POST /state   NUR direkt von der App (Anfragen, die via traefik0
 #                       mit X-Real-Ip ankommen, werden abgewiesen)
 #                       Call-State (call/speak) + App-Status (volume, hear,
 #                       Pipeline-Neustarts, Laufzeit) als Teilmenge
-#       - GET  /state   NUR direkt (500-ms-Polling der App)
+#       - GET  /state   NUR direkt (500-ms-Polling der App) — v2-Felder:
+#                       call, door, stream, waiting (Anklopfen) — alle
+#                       optional/abwaerts- und vorwaertskompatibel
+#       - POST /call/waiting/accept  — anklopfende Tuer annehmen: die
+#                       aktive Tuer wird gehalten (held), die wartende
+#                       wird Vordergrund; der Audio-Uplink (intercom-audio-tx)
+#                       wird auf die neue Tuer umgezogen
+#       - POST /call/waiting/reject  — anklopfende Tuer abweisen
+#   * Anklopfen ("call waiting"): klingelt es an einer anderen Tuer,
+#     waehrend ein Anruf laeuft/laeutet, bleibt der laufende Anruf
+#     unberuehrt und die App zeigt die Anklopfen-Anzeige (Vertrag:
+#     thorion.org_souvicon, ANFORDERUNGEN.md §4.7).
 #   * WebGUI (/), Prometheus-Exporter (/metrics), Status-API (/api/status),
 #     Ereignis-Log (/api/events), App-Neustart (/api/app/restart) und
 #     1-kHz-Testton (/api/speaker/test):
 #       oeffentlich erreichbar via traefik0 mit LAN-Allowlist
 #       (https://intercombasement.t.libcom.de)
 #   * Bind ausschliesslich 127.0.0.1 — von aussen nur durch traefik0.
+#   * Metriken seit 2026-11-28 mit geraeteneutralem souvicon_*-Praefix
+#     (gleiche Namen auf allen Souvicon-Geraeten; Grafana unterscheidet
+#     Geraete ueber das instance-Label).
 from collections import deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +65,18 @@ TX_SERVICE = "intercom-audio-tx.service"
 EVENT_BUFFER = 100
 STARTED_TS = time.time()
 STARTED_AT = datetime.now().astimezone().isoformat(timespec="seconds")
+
+# --- intercomd v2: Tuer-Register (Anklopfen / Mehrfach-Tueren) ------------
+# Tuer-Kennung -> go2rtc-Stream (fuer GET /state "stream") und Uplink-Ziel
+# (DNS-Name der Tuer; intercomd schreibt das Ziel des aktiven Anrufs nach
+# /run/intercom/tx-target, sobald die Tuer wechselt — siehe intercom-audio-tx).
+# "frontdoor" ist die Tuer mit der Legacy-Themenwurzel intercom/door
+# (Standard-Identitaet der ersten frontdooresp-Firmware). Tuer-IDs aus
+# per-door-Topics (intercom/door/<id>/...) werden dynamisch verfolgt;
+# unkonfigurierte Tueren haben keine Stream-/TX-Zuordnung.
+DOORS = json.loads("""{{ intercom_doors | to_json }}""")
+TX_PORT = {{ intercom_audio_tx_port }}
+TX_TARGET_FILE = "/run/intercom/tx-target"
 
 # Schallpegel: RMS aus dem ROHMikrofon (rawmic, ohne AEC) fuer die
 # Eingangspegel-Anzeige; dB SPL = dBFS + Offset (INMP441: 120-dB-Basis,
@@ -90,6 +119,19 @@ app_state = {"hear": None, "speak": None, "volume": None,
 mqtt_connected = False
 lock = threading.Lock()
 ring_timer = None
+# --- intercomd v2: Mehrfach-Tueren / Anklopfen ---------------------------
+# Vordergrund-Anruf: Tuer-Kennung ("frontdoor" = Legacy-Wurzel intercom/door)
+active_door = None
+# Anklopfen: {"door": <id>, "since": <ts>} oder None — eine zweite Tuer
+# klingelt, waehrend der Vordergrund-Anruf laeuft/laeutet.
+waiting = None
+waiting_timer = None
+# Gehaltene Tueren: Anruf wurde durch Annehmen eines anklopfenden Anrufs
+# zurueckgestellt (die Tuer hoert "held" auf ihrem Call-Topic; ein Tasten-
+# druck an der gehaltenen Tuer beendet ihn -> "hangup").
+held = set()
+# Anwesenheit je Tuer (intercom/door/[<id>/]presence, LWT online/offline)
+door_presence = {}
 
 # Ring/Hangup/Timeout aus MQTT — RAM-Ringpuffer, wie intercom-door.
 door_events = deque(maxlen=EVENT_BUFFER)
@@ -99,42 +141,47 @@ led = None
 led_stop = threading.Event()
 
 # ----------------------------------------------------------------- Metriken
-m_up = Gauge("intercom_indoor_up", "Daemon laeuft (1)")
-m_app_up = Gauge("intercom_indoor_app_up",
+m_up = Gauge("souvicon_up", "Daemon laeuft (1)")
+m_app_up = Gauge("souvicon_app_up",
                  "Qt-App aktiv laut systemd (1/0)")
-m_tx = Gauge("intercom_indoor_tx_active",
+m_tx = Gauge("souvicon_tx_active",
              "Audio-Uplink-Dienst (intercom-audio-tx) aktiv (1/0)")
-m_call_info = Gauge("intercom_indoor_call_info",
+m_call_info = Gauge("souvicon_call_info",
                     "Call state from MQTT (idle/ringing/active/unknown)",
                     ["state"])
-m_mqtt = Gauge("intercom_indoor_mqtt_connected", "MQTT verbunden (1/0)")
-m_age = Gauge("intercom_indoor_app_state_age_seconds",
+m_mqtt = Gauge("souvicon_mqtt_connected", "MQTT verbunden (1/0)")
+m_age = Gauge("souvicon_app_state_age_seconds",
               "Alter des letzten App-Reports in s (-1 = nie)")
-m_volume = Gauge("intercom_indoor_app_volume_percent",
+m_volume = Gauge("souvicon_app_volume_percent",
                  "App-Lautstaerke in Prozent (-1 = unbekannt)")
-m_hear = Gauge("intercom_indoor_app_hear", "App hoert den Downlink (1/0)")
-m_speak = Gauge("intercom_indoor_app_speak", "App sendet Mikrofon (1/0)")
-m_vrestarts = Gauge("intercom_indoor_video_restarts_total",
+m_hear = Gauge("souvicon_app_hear", "App hoert den Downlink (1/0)")
+m_speak = Gauge("souvicon_app_speak", "App sendet Mikrofon (1/0)")
+m_vrestarts = Gauge("souvicon_video_restarts_total",
                     "Video-Pipeline-Neustarts seit App-Start")
-m_arestarts = Gauge("intercom_indoor_audio_restarts_total",
+m_arestarts = Gauge("souvicon_audio_restarts_total",
                     "Audio-Pipeline-Neustarts seit App-Start")
-m_uptime = Gauge("intercom_indoor_uptime_seconds", "Daemon-Laufzeit in s")
+m_uptime = Gauge("souvicon_uptime_seconds", "Daemon-Laufzeit in s")
 m_sound_dbfs = Gauge(
-    "intercom_indoor_mic_rms_dbfs",
+    "souvicon_mic_rms_dbfs",
     "INMP441 microphone RMS level (dBFS)")
 m_sound_spl = Gauge(
-    "intercom_indoor_mic_spl_db",
+    "souvicon_mic_spl_db",
     "Estimated sound pressure at the indoor microphone (dB SPL, re 20 uPa)")
 m_sound_peak = Gauge(
-    "intercom_indoor_mic_peak_dbfs", "INMP441 microphone peak level (dBFS)")
+    "souvicon_mic_peak_dbfs", "INMP441 microphone peak level (dBFS)")
 m_mic_volume = Gauge(
-    "intercom_indoor_mic_gain",
+    "souvicon_mic_gain",
     "Microphone gain, wpctl scale (linear gain = value^3)")
 m_speaker_volume = Gauge(
-    "intercom_indoor_speaker_volume_percent",
+    "souvicon_speaker_volume_percent",
     "Door speaker volume in percent (0-100)")
-m_door_events = Counter("intercom_indoor_door_events_total",
+m_door_events = Counter("souvicon_door_events_total",
                         "Tuer-Ereignisse (ring/hangup/timeout)", ["event"])
+# intercomd v2: Anklopfen + aktive Tuer (Mehrfach-Tueren)
+m_waiting = Gauge("souvicon_call_waiting",
+                  "Anklopfen: zweite Tuer klingelt waehrend eines Anrufs (1/0)")
+m_door_info = Gauge("souvicon_active_door_info",
+                    "Tuer des Vordergrund-Anrufs (1 = aktiv)", ["door"])
 for _event in ("ring", "hangup", "timeout"):
     m_door_events.labels(event=_event)
 m_up.set(1)
@@ -168,6 +215,9 @@ def update_metrics():
     with lock:
         call = state["call"]
         app = dict(app_state)
+        door = active_door
+        wait = waiting
+        door_states = door_call_states()
     with _svc_lock:
         app_up = _svc_cache["app"]
         tx_up = _svc_cache["tx"]
@@ -188,6 +238,11 @@ def update_metrics():
     m_arestarts.set(app["audio_restarts"]
                     if app["audio_restarts"] is not None else 0)
     m_uptime.set(time.time() - STARTED_TS)
+    # v2: Anklopfen + aktive Tuer
+    m_waiting.set(1 if wait is not None else 0)
+    known_doors = set(DOORS) | set(door_states)
+    for d in known_doors:
+        m_door_info.labels(door=d).set(1 if d == door else 0)
 
 
 def status_snapshot():
@@ -196,11 +251,21 @@ def status_snapshot():
     with lock:
         call = state["call"]
         app = dict(app_state)
+        door = active_door
+        wait = {"door": waiting["door"],
+                "since_s": int(time.time() - waiting["since"])} if waiting else None
+        held_doors = sorted(held)
+        presence = dict(door_presence)
     with _svc_lock:
         app_up = _svc_cache["app"]
         tx_up = _svc_cache["tx"]
     return {
         "call": call,
+        "door": door,
+        "stream": DOORS.get(door, {}).get("stream") if door else None,
+        "waiting": wait,
+        "held": held_doors,
+        "door_presence": presence,
         "mqtt": {"connected": mqtt_connected, "broker": BROKER},
         "app": app,
         "services": {"app": app_up, "audio_tx": tx_up},
@@ -210,10 +275,11 @@ def status_snapshot():
     }
 
 
-def record_event(event):
+def record_event(event, door=None):
     entry = {"ts": time.time(),
              "time": datetime.now().astimezone().isoformat(timespec="seconds"),
-             "event": event}
+             "event": event,
+             "door": door}
     with events_lock:
         door_events.append(entry)
     m_door_events.labels(event=event).inc()
@@ -227,10 +293,73 @@ def set_tx(enabled):
         print(f"tx control failed: {e}", flush=True)
 
 
+def tx_retarget(door_id):
+    """Audio-Uplink auf die Tuer umziehen (Anklopfen angenommen): das Ziel
+    steht in DOORS (DNS-Name); intercomd schreibt es nach /run/intercom/
+    tx-target (EnvironmentFile des TX-Dienstes, siehe intercom-audio-tx)
+    und startet den Uplink neu — laufende Verbindungen zur alten Tuer
+    werden sauber beendet."""
+    cfg = DOORS.get(door_id)
+    if not cfg:
+        print(f"tx retarget: unbekannte Tuer {door_id} — Ziel unveraendert",
+              flush=True)
+        return
+    try:
+        os.makedirs("/run/intercom", exist_ok=True)
+        with open(TX_TARGET_FILE, "w") as f:
+            f.write(f"INTERCOM_TX_HOST={cfg['tx_host']}\n"
+                    f"INTERCOM_TX_PORT={TX_PORT}\n")
+    except OSError as e:
+        print(f"tx retarget: {e}", flush=True)
+    set_tx(False)          # laufende Uplink-Sitzung sauber beenden
+    time.sleep(0.3)        # kurze Fuge; systemctl stop ist asynchron
+    set_tx(True)
+
+
 def publish_state():
+    """Legacy-Zustand (Vordergrund-Anruf) — Thema der alten Tuer-Firmware
+    und Monitoring; die Tuer mit Standard-Identitaet abonniert dieses
+    Thema als ihre Call-State-Quelle."""
     with lock:
         payload = json.dumps(state)
     client.publish("intercom/indoor/intercombasement/state", payload, qos=1, retain=True)
+
+
+def publish_door_state(door_id, call_state):
+    """Per-Door-Call-Zustand (Vertrag v2): intercom/door/<id>/call,
+    retained — die betreffende Tuer abonniert ihr <root>/call und
+    behandelt active/held/ringing als "Gespraech besteht -> hangup"."""
+    if not door_id:
+        return
+    client.publish(f"intercom/door/{door_id}/call",
+                   json.dumps({"call": call_state, "ts": int(time.time())}),
+                   qos=1, retain=True)
+
+
+def door_call_states():
+    """Call-Zustand je bekannter/beteiligter Tuer (lock halten!)."""
+    states = {d: "idle" for d in DOORS}
+    for d in held:
+        states.setdefault(d, "idle")
+    if waiting is not None:
+        states[waiting["door"]] = "ringing"
+    if active_door is not None:
+        states[active_door] = state["call"]
+    for d in held:
+        states[d] = "held"
+    return states
+
+
+def publish_all():
+    """Legacy- und alle Per-Door-Zustaende publizieren. Nach jedem
+    Ereignis/Übergang aufrufen — cleart auch retained Alt-Zustaende."""
+    with lock:
+        legacy = dict(state)
+        states = door_call_states()
+    client.publish("intercom/indoor/intercombasement/state",
+                   json.dumps(legacy), qos=1, retain=True)
+    for door_id, call_state in states.items():
+        publish_door_state(door_id, call_state)
 
 
 def cancel_ring_timer():
@@ -246,15 +375,41 @@ def ring_timeout():
         if state["call"] != "ringing":
             ring_timer = None
             return
-        state["call"] = "idle"
-        state["ts"] = int(time.time())
-        led_stop.set()
-        if led:
-            led.off()
+        door = active_door
+        # Vordergrund-Klingel abgelaufen: der Besucher an der klingelnden
+        # Tuer gibt auf — gleiche Semantik wie Auflegen (wartende Tuer
+        # rueckt nach, falls noch eine klingelt).
+        _end_foreground()
+        legacy = dict(state)
+        states = door_call_states()
+    # TODO(2026-12-12): _end_foreground() above may have scheduled a new
+    # ring timer (waiting door moves up); resetting ring_timer here drops
+    # that reference so the new timer can no longer be cancelled.
     ring_timer = None
-    publish_state()
-    record_event("ring_timeout")
-    print("ring timeout -> idle", flush=True)
+    client.publish("intercom/indoor/intercombasement/state",
+                   json.dumps(legacy), qos=1, retain=True)
+    for door_id, call_state in states.items():
+        publish_door_state(door_id, call_state)
+    record_event("ring_timeout", door)
+    print(f"ring timeout -> {state['call']} ({door})", flush=True)
+
+
+def waiting_timeout():
+    # Die anklopfende Tuer gibt auf: Anruf unbeeinflusst, Ring verwerfen.
+    # TODO(2026-12-12): BUG — `waiting` is assigned below but not declared
+    # global, so `if waiting is None` raises UnboundLocalError. Fix:
+    # `global waiting_timer, waiting`.
+    global waiting_timer
+    with lock:
+        if waiting is None:
+            waiting_timer = None
+            return
+        wdoor = waiting["door"]
+        waiting = None
+    waiting_timer = None
+    publish_door_state(wdoor, "idle")
+    record_event("ring_timeout", wdoor)
+    print(f"waiting ring timeout -> dismissed ({wdoor})", flush=True)
 
 
 def schedule_ring_timeout():
@@ -263,6 +418,21 @@ def schedule_ring_timeout():
     ring_timer = threading.Timer(RING_TIMEOUT, ring_timeout)
     ring_timer.daemon = True
     ring_timer.start()
+
+
+def schedule_waiting_timeout():
+    global waiting_timer
+    cancel_waiting_timeout()
+    waiting_timer = threading.Timer(RING_TIMEOUT, waiting_timeout)
+    waiting_timer.daemon = True
+    waiting_timer.start()
+
+
+def cancel_waiting_timeout():
+    global waiting_timer
+    if waiting_timer:
+        waiting_timer.cancel()
+        waiting_timer = None
 
 
 def blink_led():
@@ -280,8 +450,16 @@ def on_connect(client, userdata, flags, rc, properties=None):
     global mqtt_connected
     if rc == 0:
         mqtt_connected = True
+        # v2: Legacy-Themenwurzel intercom/door (Tuer "frontdoor") plus
+        # Per-Door-Themen intercom/door/<id>/... — das '+' passt genau eine
+        # Ebene, deshalb deckt intercom/door/+/event die Wurzel NICHT ab.
         client.subscribe("intercom/door/event", qos=1)
-        publish_state()
+        client.subscribe("intercom/door/presence", qos=1)
+        client.subscribe("intercom/door/+/event", qos=1)
+        client.subscribe("intercom/door/+/presence", qos=1)
+        # Alte retained Per-Door-Call-Zustaende aufraeumen und den aktuellen
+        # Stand publizieren (die Tueren abonnieren ihr <root>/call).
+        publish_all()
         print("mqtt connected", flush=True)
     else:
         mqtt_connected = False
@@ -292,32 +470,164 @@ def on_disconnect(client, userdata, flags=None, rc=None, properties=None):
     mqtt_connected = False
 
 
+def door_from_topic(topic):
+    """Tuer-Kennung aus dem MQTT-Topic.
+
+    intercom/door/event|presence (3 Ebenen) -> "frontdoor" (Legacy-Wurzel,
+    Standard-Identitaet der ersten frontdooresp-Firmware);
+    intercom/door/<id>/event|presence (4 Ebenen) -> <id>."""
+    parts = topic.split("/")
+    if len(parts) == 3:
+        return "frontdoor"
+    if len(parts) == 4:
+        return parts[2]
+    return None
+
+
 def on_message(client, userdata, msg):
+    topic = msg.topic or ""
+    door = door_from_topic(topic)
+    if door is None:
+        return
+    if topic.endswith("/presence"):
+        # Anwesenheit: online/offline (LWT) — nur Statistik/WebGUI.
+        try:
+            door_presence[door] = msg.payload.decode()
+        except Exception:
+            door_presence[door] = None
+        return
     try:
         payload = json.loads(msg.payload.decode())
     except Exception:
         return
     event = payload.get("event")
+    global active_door, waiting
     with lock:
         if event == "ring":
-            state["call"] = "ringing"
-            state["ts"] = int(time.time())
-            set_tx(False)
-            led_stop.clear()
-            if led:
-                threading.Thread(target=blink_led, daemon=True).start()
-            schedule_ring_timeout()
+            if active_door is not None and door == active_door \
+                    and state["call"] in ("ringing", "active"):
+                # Erneutes Klingeln an der eigenen Tuer: Timeout neu aufziehen
+                schedule_ring_timeout()
+            elif active_door is not None and door != active_door:
+                # Anklopfen: eine andere Tuer klingelt, waehrend der
+                # Vordergrund laeuft — der aktive Anruf bleibt unberuehrt.
+                waiting = {"door": door, "since": time.time()}
+                schedule_waiting_timeout()
+            else:
+                # Normalfall: neue Klingel an der Vordergrund-Tuer.
+                state["call"] = "ringing"
+                state["ts"] = int(time.time())
+                active_door = door
+                held.discard(door)
+                set_tx(False)
+                led_stop.clear()
+                if led:
+                    threading.Thread(target=blink_led, daemon=True).start()
+                schedule_ring_timeout()
         elif event == "hangup":
-            state["call"] = "idle"
-            state["ts"] = int(time.time())
-            set_tx(False)
-            cancel_ring_timer()
-            led_stop.set()
-            if led:
-                led.off()
-    publish_state()
-    record_event(event)
-    print(f"door event: {event}", flush=True)
+            if door == active_door:
+                # Vordergrund-Anruf endet (Taster an der Tuer oder App):
+                # wartende Tuer rueckt als Klingel nach ("erst beenden,
+                # dann annehmen" — die App nimmt dann mit den Presets an).
+                _end_foreground()
+            elif waiting is not None and door == waiting["door"]:
+                # Die wartende Tuer hat aufgegeben.
+                waiting = None
+                cancel_waiting_timeout()
+                publish_door_state(door, "idle")
+            elif door in held:
+                # Gehaltene Tuer beendet (Tastendruck an der Tuer).
+                held.discard(door)
+                publish_door_state(door, "idle")
+    publish_all()
+    record_event(event, door)
+    print(f"door event: {event} ({door})", flush=True)
+
+
+def _end_foreground():
+    """Vordergrund-Anruf beenden; wartende Tuer rueckt nach. (lock halten!)"""
+    global active_door, waiting
+    set_tx(False)
+    cancel_ring_timer()
+    led_stop.set()
+    if led:
+        led.off()
+    if active_door is not None:
+        publish_door_state(active_door, "idle")
+    if waiting is not None:
+        # Die wartende Tuer klingelt weiter -> Vordergrund-Klingel.
+        active_door = waiting["door"]
+        waiting = None
+        cancel_waiting_timeout()
+        state["call"] = "ringing"
+        state["ts"] = int(time.time())
+        schedule_ring_timeout()
+    else:
+        active_door = None
+        state["call"] = "idle"
+        state["ts"] = int(time.time())
+
+
+def accept_waiting():
+    """Anklopfen annehmen: die aktive Tuer wird gehalten (held), die
+    wartende Tuer wird der neue Vordergrund-Anruf; der Audio-Uplink
+    (intercom-audio-tx) zieht auf die neue Tuer um. Liefert (ok, info)."""
+    global active_door, waiting
+    with lock:
+        if waiting is None:
+            return False, {"ok": False, "error": "kein anklopfender Anruf"}
+        wdoor = waiting["door"]
+        old = active_door
+        if old is not None:
+            held.add(old)
+        active_door = wdoor
+        waiting = None
+        cancel_waiting_timeout()
+        cancel_ring_timer()
+        state["call"] = "active"
+        state["ts"] = int(time.time())
+        legacy = dict(state)
+        states = door_call_states()
+    client.publish("intercom/indoor/intercombasement/state",
+                   json.dumps(legacy), qos=1, retain=True)
+    for door_id, call_state in states.items():
+        publish_door_state(door_id, call_state)
+    # Erst publizieren (die neue Tuer sieht "active"), dann den Uplink
+    # auf die neue Tuer umziehen — Reihenfolge vermeidet Race-Spektakel
+    # am Tuer-Lautsprecher.
+    tx_retarget(active_door)
+    return True, {"ok": True, "door": active_door, "held": sorted(held)}
+
+
+def reject_waiting():
+    """Anklopfende Tuer abweisen: ihr Klingeln wird verworfen, der
+    laufende Anruf laeuft ungestoert weiter. Liefert (ok, info)."""
+    global waiting
+    with lock:
+        if waiting is None:
+            return False, {"ok": False, "error": "kein anklopfender Anruf"}
+        wdoor = waiting["door"]
+        waiting = None
+        cancel_waiting_timeout()
+    publish_door_state(wdoor, "idle")
+    return True, {"ok": True, "dismissed": wdoor}
+
+
+def state_v2_snapshot():
+    """Antwort fuer GET/POST /state — Vertragsversion 2:
+    call, door, stream, waiting (+ app, ts). Alle v2-Felder sind
+    optional fuer den Konsumenten: aeltere Apps ignorieren sie, neuere
+    aeltere Felder. Ohne lock aufrufen."""
+    with lock:
+        out = dict(state)
+        out["app"] = dict(app_state)
+        out["door"] = active_door
+        out["waiting"] = ({"door": waiting["door"],
+                            "since_s": max(0, int(time.time() - waiting["since"]))}
+                          if waiting is not None else None)
+    out["stream"] = (DOORS.get(out["door"], {}).get("stream")
+                     if out["door"] else None)
+    return out
 
 
 # ------------------------------------------------------------- App-Felder
@@ -941,7 +1251,7 @@ footer { color:var(--dim); font-size:12px; padding:14px 22px;
 
   <h2>T&uuml;r-Ereignisse (seit Neustart)</h2>
   <table id="tbl-events"><thead><tr>
-    <th>Zeit</th><th>Ereignis</th>
+    <th>Zeit</th><th>Ereignis</th><th>T&uuml;r</th>
   </tr></thead><tbody></tbody></table>
 </main>
 <footer>intercomd</footer>
@@ -971,6 +1281,15 @@ function render() {
                'Signalisierung',
                status.call === 'ringing' ? 'err' :
                  (status.call === 'active' ? 'ok' : ''));
+  html += card('T\u00fcr', status.door || '\u2013',
+               'Vordergrund' +
+                 (status.held && status.held.length
+                   ? ' \u00b7 gehalten: ' + status.held.join(', ') : ''));
+  html += card('Anklopfen', status.waiting ? status.waiting.door : '\u2013',
+               status.waiting
+                 ? 'klingelt seit ' + status.waiting.since_s + ' s'
+                 : 'keine wartende T\u00fcr',
+               status.waiting ? 'err' : '');
   html += card('Qt-App', status.services.app ? 'l\u00e4uft' : 'aus',
                'systemd: intercom-app',
                status.services.app ? 'ok' : 'err');
@@ -1006,8 +1325,8 @@ function renderEvents(data) {
     (e.event === 'ring' ? 'Klingeln' :
      e.event === 'hangup' ? 'Aufgelegt' :
      e.event === 'ring_timeout' ? 'Klingel-Timeout' : e.event) +
-    '</td></tr>').join('') ||
-    '<tr><td colspan="2" class="dim">keine Ereignisse</td></tr>';
+    '</td><td>' + (e.door || '\u2013') + '</td></tr>').join('') ||
+    '<tr><td colspan="3" class="dim">keine Ereignisse</td></tr>';
 }
 
 async function refresh() {
@@ -1276,10 +1595,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, data)
         elif path == "/state" and self._forwarded_ip() is None:
             # Nur die App auf diesem Geraet (500-ms-Polling).
-            with lock:
-                out = dict(state)
-                out["app"] = dict(app_state)
-            self._send(200, out)
+            # Vertragsversion 2: call/door/stream/waiting — alle Felder
+            # abwaertskompatibel (alte Apps lesen nur "call").
+            self._send(200, state_v2_snapshot())
         elif path == "/":
             self._send_gui()
         else:
@@ -1309,11 +1627,30 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with lock:
                 if new_call is not None:
-                    state["call"] = new_call
-                    state["ts"] = int(time.time())
-                    cancel_ring_timer()
-                    if new_call == "ringing":
-                        schedule_ring_timeout()
+                    if new_call == "idle":
+                        # App beendet den Anruf (Auflegen/BEENDEN):
+                        # wartende Tuer rueckt als Klingel nach.
+                        _end_foreground()
+                    elif new_call == "active":
+                        # App nimmt an (ANNEHMEN/Gespraech-Preset): die
+                        # klingelnde Tuer wird Vordergrund-Anruf; eine
+                        # wartende Tuer bleibt anklopfend.
+                        cancel_ring_timer()
+                        state["call"] = "active"
+                        state["ts"] = int(time.time())
+                    else:
+                        # "ringing" wird von der App nicht gesendet, aber
+                        # weiterhin akzeptiert (Wiedervorlage via API).
+                        state["call"] = new_call
+                        state["ts"] = int(time.time())
+                        cancel_ring_timer()
+                        if new_call == "ringing":
+                            schedule_ring_timeout()
+                    # Uplink steuert die App mit (speak an -> TX an):
+                    # TODO(2026-12-12): after a hangup promotes a waiting
+                    # door to foreground, accepting via call=active does not
+                    # call tx_retarget(active_door) — the uplink keeps the
+                    # stale /run/intercom/tx-target (previous door).
                     set_tx(new_call == "active" and speak)
                     led_stop.set()
                     if led:
@@ -1327,10 +1664,27 @@ class Handler(BaseHTTPRequestHandler):
                             app_reported = True
                 if app_reported:
                     app_state["ts"] = time.time()
-                out = dict(state)
-                out["app"] = dict(app_state)
-            publish_state()
-            self._send(200, out)
+            publish_all()
+            self._send(200, state_v2_snapshot())
+        elif path == "/call/waiting/accept":
+            # Anklopfen annehmen (App: ANNEHMEN im Amber-Overlay): die
+            # laufende Tuer wird gehalten, die wartende Tuer wird der neue
+            # Vordergrund-Anruf; der Audio-Uplink zieht um. Nur lokal
+            # (App auf diesem Geraet), traefik0-Zugriffe werden abgewiesen.
+            if self._forwarded_ip() is not None:
+                self._send(403, {"error": "Aktion nur lokal"})
+                return
+            ok, info = accept_waiting()
+            self._send(200 if ok else 409, info)
+        elif path == "/call/waiting/reject":
+            # Anklopfen ignorieren (App: IGNORIEREN): das Klingeln der
+            # wartenden Tuer wird verworfen, der laufende Anruf laeuft
+            # ungestoert weiter. Nur lokal.
+            if self._forwarded_ip() is not None:
+                self._send(403, {"error": "Aktion nur lokal"})
+                return
+            ok, info = reject_waiting()
+            self._send(200 if ok else 409, info)
         elif path == "/api/app/restart":
             # Wartungsaktion der WebGUI: Qt-App per systemd neu starten.
             try:

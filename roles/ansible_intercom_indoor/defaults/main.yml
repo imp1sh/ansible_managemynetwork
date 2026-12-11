@@ -11,6 +11,20 @@ intercom_led_gpio: null
 intercom_audio_tx_host: "fd01:4dd0:28d4::6923"
 intercom_audio_tx_port: 5004
 
+# --- intercomd v2: Tuer-Register (Anklopfen / Mehrfach-Tueren) -------------
+# Zuordnung Tuer-Kennung -> go2rtc-Stream (GET /state "stream") und
+# Uplink-Ziel (DNS-Name der Tuer; intercomd schreibt das Ziel des aktiven
+# Anrufs nach /run/intercom/tx-target, sobald die Tuer wechselt — siehe
+# intercom-audio-tx). "frontdoor" ist die Tuer mit der Legacy-Themenwurzel
+# intercom/door (Standard-Identitaet der ersten frontdooresp-Firmware);
+# Tuer-IDs aus per-door-Topics (intercom/door/<id>/...) werden dynamisch
+# verfolgt. Eine zweite Tuer erhaelt hier einen eigenen Eintrag
+# (Runbook: thorion.org_souvicon, frontdooresp/DEPLOYMENT.md §2.4).
+intercom_doors:
+  frontdoor:
+    stream: "cam"
+    tx_host: "{{ intercom_audio_tx_host }}"
+
 # --- Host-Tuning fuer Latenz/Jitter (Audio + Video) ---
 # Der RPi4-Governor "ondemand" braucht 10-20 ms, um von 600 MHz auf
 # 1,5 GHz hochzutakten. Bei 10-ms-Opus-Frames kommt die Arbeit oft vor
