@@ -102,6 +102,15 @@
     mode: "0644"
   notify: Restart intercom app
 
+- name: "Intercom app - Remove manual door-host drop-in (now codified)"
+  # 2026-11-28: INTERCOM_DOOR_HOST steht jetzt in der Rollen-Unit
+  # (intercom_app_door_host). Der fruehere manuelle Drop-in wuerde die
+  # Variable doppelt setzen — entfernen, die Rollen-Unit setzt sie.
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ intercom_app_service_name }}.service.d/door-host.conf"
+    state: absent
+  notify: Restart intercom app
+
 - name: "Intercom app - Enable and start"
   ansible.builtin.systemd:
     name: "{{ intercom_app_service_name }}.service"

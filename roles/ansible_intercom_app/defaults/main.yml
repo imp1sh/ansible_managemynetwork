@@ -16,6 +16,15 @@ intercom_app_build_dir: "{{ intercom_app_install_dir }}/build"
 intercom_app_service_name: intercom-app
 intercom_app_vt: 2
 
+# go2rtc-Bridge (DNS-Name), an die die App ihre RTSP-Verbindung fuer
+# Video/Audio aufbaut — nicht die Tuer selbst (deren espp/rtsp-SDP ist
+# IPv4-only; go2rtc re-served dual-stack). Leer = die App nutzt ihren
+# Kompilier-Default (intercomfront.0.t.libcom.de, tote Domain) — in
+# host_vars auf den aktuellen Namen setzen. 2026-11-28: jetzt in der
+# Rollen-Unit codifiziert; ersetzt den manuellen systemd-Drop-in
+# (door-host.conf), den die Rolle beim Deploy entfernt.
+intercom_app_door_host: ""
+
 # Nice-Prioritaet der UI/Video-Pipeline: Audio und Bild bleiben unter
 # Last (Journal, MQTT, Deploy) bevorzugt. Der Dienst laeuft als root,
 # daher ist -10 ohne zusaetzliche Capability moeglich.
