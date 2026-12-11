@@ -156,6 +156,37 @@ hosts_controlplane:
 Each entry renders a `KernelModuleConfig` document in the host patch. This is
 required for the NVIDIA GPU extensions.
 
+### Kubelet settings
+
+Set fields of the kubelet's configuration (`KubeletConfiguration`) per node with
+`kubelet_config`, for example memory kept back for the system and the eviction
+threshold:
+
+```yaml
+hosts_controlplane:
+  - name: "talos1"
+    ip4: ["10.10.112.173/24"]
+    kubelet_config:
+      systemReserved:
+        cpu: "50m"
+        ephemeral-storage: "256Mi"
+        memory: "2Gi"
+        pid: "100"
+      evictionHard:
+        memory.available: "1Gi"
+        nodefs.available: "10%"
+        nodefs.inodesFree: "5%"
+        imagefs.available: "15%"
+        imagefs.inodesFree: "5%"
+```
+
+It renders a `KubeletConfig` document in the host patch; Talos merges its
+`config` into the kubelet configuration. A map you set replaces the kubelet's
+default for that field as a whole, so list every key you want to keep (Talos'
+default `systemReserved` is cpu 50m, ephemeral-storage 256Mi, memory 512Mi,
+pid 100; the kubelet's default `evictionHard` is the list above with
+`memory.available: 100Mi`).
+
 ### Per-node VIP interface
 
 The VIP is announced by every control-plane node, so each node's

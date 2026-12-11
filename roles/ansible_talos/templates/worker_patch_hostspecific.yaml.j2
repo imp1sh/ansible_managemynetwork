@@ -3,3 +3,10 @@ apiVersion: v1alpha1
 kind: HostnameConfig
 auto: null
 hostname: "{{ clusternode.name }}"
+{% if clusternode.kubelet_config is defined %}
+---
+apiVersion: v1alpha1
+kind: KubeletConfig
+config:
+{{ clusternode.kubelet_config | to_nice_yaml(indent=2) | indent(2, true) }}
+{%- endif %}

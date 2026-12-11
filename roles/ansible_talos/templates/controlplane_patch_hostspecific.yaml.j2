@@ -40,6 +40,13 @@ filesystem:
   type: {{ volume.filesystem }}
 {% endif %}
 {% endfor %}
+{% if clusternode.kubelet_config is defined %}
+---
+apiVersion: v1alpha1
+kind: KubeletConfig
+config:
+{{ clusternode.kubelet_config | to_nice_yaml(indent=2) | indent(2, true) }}
+{%- endif %}
 {% for module in clusternode.kernel_modules | default([]) %}
 ---
 apiVersion: v1alpha1
