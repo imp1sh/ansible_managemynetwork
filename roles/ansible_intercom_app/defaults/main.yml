@@ -5,7 +5,7 @@
 # Binary + QML unter /opt/intercom-app. Die App laeuft als systemd-Service
 # auf tty2 (EGLFS/KMS), damit sie auch nach einem Reboot automatisch startet.
 
-# Quellbaum der App auf dem Control-Node (thorion.org_souvicon).
+# Quellbaum der App auf dem Control-Node (org.thorion.souvicon).
 # Wird in host_vars/intercombasement.t.libcom.de.yml gesetzt.
 intercom_app_src_dir: null
 

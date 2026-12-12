@@ -18,7 +18,7 @@
 
 - name: "MMN ipupdater - Deploy ipupdater repo"
   ansible.builtin.git:
-    repo: "https://git.lpv4.net/public.thorion.org/thorion_ipupdater.git"
+    repo: "https://git.lpv4.net/public.thorion.org/org.thorion.public.ipupdater.git"
     dest: "{{ ipupdater_deploypath }}"
     version: master
     update: yes

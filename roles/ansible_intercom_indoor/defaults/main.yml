@@ -19,7 +19,7 @@ intercom_audio_tx_port: 5004
 # intercom/door (Standard-Identitaet der ersten frontdooresp-Firmware);
 # Tuer-IDs aus per-door-Topics (intercom/door/<id>/...) werden dynamisch
 # verfolgt. Eine zweite Tuer erhaelt hier einen eigenen Eintrag
-# (Runbook: thorion.org_souvicon, frontdooresp/DEPLOYMENT.md §2.4).
+# (Runbook: org.thorion.souvicon, frontdooresp/DEPLOYMENT.md §2.4).
 intercom_doors:
   frontdoor:
     stream: "cam"

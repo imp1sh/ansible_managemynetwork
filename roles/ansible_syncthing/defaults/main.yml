@@ -236,6 +236,6 @@ syncthing_discovery_port: 21027
 # ---------------------------------------------------------------------------
 syncthing_tray_enable: true
 syncthing_tray_version: "v0.1.0"
-syncthing_tray_base_url: "https://git.lpv4.net/public.thorion.org/thorion.org_syncthing_tray/releases/download"
+syncthing_tray_base_url: "https://git.lpv4.net/public.thorion.org/org.thorion.public.syncthing-tray/releases/download"
 syncthing_tray_binary_name: "syncthing-tray-{{ syncthing_tray_version }}-x86_64-linux"
 syncthing_tray_install_path: "/usr/local/bin/syncthing-tray"

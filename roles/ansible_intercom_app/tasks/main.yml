@@ -20,7 +20,7 @@
       - intercom_app_cmake.stat.exists
     fail_msg: >-
       Quellbaum nicht gefunden: {{ intercom_app_src_dir }}/CMakeLists.txt
-      (thorion.org_souvicon auschecken oder intercom_app_src_dir ueberschreiben).
+      (org.thorion.souvicon auschecken oder intercom_app_src_dir ueberschreiben).
 
 - name: "Intercom app - Install build and runtime packages"
   ansible.builtin.apt:

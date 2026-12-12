@@ -14,7 +14,7 @@ Environment=QSG_RHI_BACKEND=opengl
 Environment=QT_QPA_EGLFS_HIDECURSOR=1
 {% if intercom_app_door_host | default('') | length > 0 %}
 # go2rtc-Bridge der Tuerstation (DNS-Name; die App baut RTSP hierauf).
-# Siehe thorion.org_souvicon: doorpi0_intercom/app — INTERCOM_DOOR_HOST.
+# Siehe org.thorion.souvicon: doorpi0_intercom/app — INTERCOM_DOOR_HOST.
 Environment=INTERCOM_DOOR_HOST={{ intercom_app_door_host }}
 {% endif %}
 {% if intercom_app_audio_sink | length > 0 %}
