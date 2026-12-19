@@ -15,12 +15,15 @@ storage server — as a single-node Podman container, paired with the
   stored in the repo and no ansible-vault is required.
 * The cluster layout is auto-configured by launching the container with
   `garage server --single-node`, so no `garage layout assign/apply` is needed.
-* The bucket and access key are provisioned **after** the container is running
-  by the `provision` tasks, which are called automatically by `ansible_podman`
-  at the end of its main task flow (same pattern as the borgmatic plugin). The
-  resulting access key id + secret are written to `garage_credentials_file`
-  (root, mode 0600) for the operator to copy into the client (e.g.
-  CNPG/barman-cloud) configuration.
+* The buckets and access keys (`garage_buckets`) are provisioned **after** the
+  container is running by the `provision` tasks, which are called
+  automatically by `ansible_podman` at the end of its main task flow (same
+  pattern as the borgmatic plugin). Each newly created key's id + secret is
+  written to `<garage_path_secrets>/<key>.txt` (root, mode 0600) for the
+  operator to copy into the client (e.g. CNPG/barman-cloud) configuration.
+* Buckets are looked up by **global alias**. A bucket created via S3
+  (e.g. `rclone mkdir`) only gets a local alias of the creating key; add a
+  global one with `garage bucket alias <id> <name>` before managing it here.
 
 ## Variables
 
@@ -33,8 +36,18 @@ See `defaults/main.yml`. Key ones:
 | `garage_path_base` | `/mnt/cntr/unsynced/garage/0` | Config + metadata + secrets root |
 | `garage_path_data` | `/mnt/backupdisk/garage_s3/data` | Object-block data dir (bulk disk) |
 | `garage_s3_region` | `garage` | S3 region |
-| `garage_bucket_name` | `cnpg-backup` | Bucket created by `provision` |
-| `garage_key_name` | `cnpg-backup-key` | Access key created by `provision` |
+| `garage_buckets` | one entry from `garage_bucket_name`/`garage_key_name` | List of `{bucket, key, permissions}`; `permissions` defaults to `[read, write, owner]` |
+| `garage_bucket_name` | `cnpg-backup` | Legacy single bucket, used by the default `garage_buckets` |
+| `garage_key_name` | `cnpg-backup-key` | Legacy single key, used by the default `garage_buckets` |
+
+```yaml
+garage_buckets:
+  - bucket: "cnpg-backups"
+    key: "cnpg-backup-key"
+  - bucket: "some-app"
+    key: "some-app-key"
+    permissions: ["read"]
+```
 
 ## Usage
 

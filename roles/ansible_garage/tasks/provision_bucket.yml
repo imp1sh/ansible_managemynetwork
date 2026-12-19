@@ -1,0 +1,48 @@
+---
+# Provisions one entry of garage_buckets: bucket (global alias), access key,
+# credentials file and the key's permissions on that bucket.
+
+- name: "MMN garage - Set facts for bucket {{ _garage_bucket_item.bucket }}"
+  ansible.builtin.set_fact:
+    _garage_b_name: "{{ _garage_bucket_item.bucket }}"
+    _garage_b_key: "{{ _garage_bucket_item.key }}"
+    _garage_b_perms: "{{ _garage_bucket_item.permissions | default(['read', 'write', 'owner']) }}"
+
+- name: "MMN garage - Check if bucket exists ({{ _garage_b_name }})"
+  ansible.builtin.command: "podman exec {{ garage_containername }} /garage bucket info {{ _garage_b_name }}"
+  register: _garage_bucket
+  changed_when: false
+  failed_when: false
+
+- name: "MMN garage - Create bucket ({{ _garage_b_name }})"
+  ansible.builtin.command: "podman exec {{ garage_containername }} /garage bucket create {{ _garage_b_name }}"
+  when: _garage_bucket.rc != 0
+
+- name: "MMN garage - Check if access key exists ({{ _garage_b_key }})"
+  ansible.builtin.command: "podman exec {{ garage_containername }} /garage key info {{ _garage_b_key }}"
+  register: _garage_key
+  changed_when: false
+  failed_when: false
+
+- name: "MMN garage - Create access key and capture credentials ({{ _garage_b_key }})"
+  ansible.builtin.command: "podman exec {{ garage_containername }} /garage key create {{ _garage_b_key }}"
+  register: _garage_key_create
+  when: _garage_key.rc != 0
+  no_log: true
+
+- name: "MMN garage - Persist access key credentials to host file ({{ _garage_b_key }})"
+  ansible.builtin.copy:
+    dest: "{{ garage_path_secrets }}/{{ _garage_b_key }}.txt"
+    content: "{{ _garage_key_create.stdout }}\n"
+    mode: "0600"
+    owner: "{{ garage_owner }}"
+    group: "{{ garage_group }}"
+  when: _garage_key.rc != 0
+  no_log: true
+
+- name: "MMN garage - Grant key permissions on bucket ({{ _garage_b_key }} -> {{ _garage_b_name }})"
+  ansible.builtin.command: >-
+    podman exec {{ garage_containername }} /garage bucket allow
+    {% for p in _garage_b_perms %}--{{ p }} {% endfor %}
+    {{ _garage_b_name }} --key {{ _garage_b_key }}
+  changed_when: false
