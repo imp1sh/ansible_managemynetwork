@@ -3,22 +3,72 @@
 - name: "MMN cacert - Validate inputs"
   ansible.builtin.include_tasks: checks.yml
 
-# LOAD OS VARS
-- name: "MMN cacert - Load OS vars"
+# CA MANAGER HOST FACTS AND OS PATHS (ONCE PER PLAY)
+- name: "MMN cacert - Gather facts for delegated CA manager host"
+  ansible.builtin.setup:
+    gather_subset: min
+  delegate_to: "{{ cacert_ca_manager_host }}"
+  delegate_facts: true
+  run_once: true
+
+- name: "MMN cacert - Save target deployroot"
+  ansible.builtin.set_fact:
+    _cacert_target_deployroot: "{{ cacert_deployroot }}"
+    cacert_deployroot: "/"
+
+- name: "MMN cacert - Load OS vars for CA manager host"
+  ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
+  vars:
+    params:
+      files:
+        - "{{ hostvars[cacert_ca_manager_host]['ansible_distribution'] }}.yml"
+        - "{{ hostvars[cacert_ca_manager_host]['ansible_os_family'] }}.yml"
+        - default.yml
+      paths:
+        - "{{ role_path }}/vars"
+
+- name: "MMN cacert - Capture CA manager paths and restore deployroot"
+  ansible.builtin.set_fact:
+    _cacert_ca_path_certificate_ca: "{{ cacert_openssl_path_certificate_ca }}"
+    _cacert_ca_path_key_ca: "{{ cacert_openssl_path_key_ca }}"
+    _cacert_ca_suffix_certificate_ca: "{{ cacert_openssl_suffix_certificate_ca | default('pem') }}"
+    cacert_deployroot: "{{ _cacert_target_deployroot }}"
+
+# TARGET HOST OS VARS AND FACTS
+- name: "MMN cacert - Load OS vars for target host"
   ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
   vars:
     params:
       files:
         - "{{ ansible_distribution }}.yml"
         - "{{ ansible_os_family }}.yml"
-        - "default.yml"
+        - default.yml
       paths:
-        - "vars"
+        - "{{ role_path }}/vars"
+
+- name: "MMN cacert - Set target host facts"
+  ansible.builtin.set_fact:
+    _cacert_runimagebuilder: "{{ cacert_runimagebuilder | bool }}"
+    _cacert_target_host: "{{ openwrt_imagebuilder_buildhost | default('localhost') if (cacert_runimagebuilder | bool) else inventory_hostname }}"
+    _cacert_become: "{{ not (cacert_runimagebuilder | bool) }}"
+
+- name: "MMN cacert - Ensure target server cert and key directories exist"
+  become: "{{ _cacert_become }}"
+  ansible.builtin.file:
+    state: directory
+    path: "{{ _cacert_dir }}"
+    mode: "0755"
+  loop:
+    - "{{ cacert_openssl_path_key_server }}"
+    - "{{ cacert_openssl_path_certificate_server }}"
+  loop_control:
+    loop_var: _cacert_dir
+  delegate_to: "{{ _cacert_target_host }}"
 
 # PACKAGES - TARGET HOSTS
 - name: "MMN cacert - Install required packages on target hosts"
   become: true
-  when: not cacert_runimagebuilder | default(false) | bool
+  when: not _cacert_runimagebuilder
   block:
     - name: "MMN cacert - Set packages to install"
       ansible.builtin.set_fact:
@@ -28,10 +78,33 @@
       ansible.builtin.include_role:
         name: imp1sh.ansible_managemynetwork.ansible_packages
 
-# NOTE: python3-cryptography must be pre-installed on the CA manager host
-# (see README requirements). We deliberately do NOT auto-install it there:
-# delegation preserves the target host's ansible_distribution, which would
-# make the ansible_packages role pick the wrong package manager for the CA host.
+# BROWSER TRUST SETUP (POLICIES + NSS PROFILE DISCOVERY, ONCE PER HOST)
+- name: "MMN cacert - Deploy browser trust policy and discover NSS profiles"
+  ansible.builtin.include_tasks: ca_instance_browser_trust.yml
+  when:
+    - ansible_distribution != 'OpenWrt'
+    - not _cacert_runimagebuilder
+    - cacert_browser_trust | bool
+
+# KUBERNETES CONNECTION PREPARATION (ONCE PER PLAY)
+- name: "MMN cacert - Determine whether k8s deployment is configured"
+  ansible.builtin.set_fact:
+    _cacert_k8s_enabled: >-
+      {{
+        (cacert_k8s_api_url | default('') | length > 0)
+        and (
+          (cacert_defaultcert_k8s_namespace | default('') | length > 0)
+          or (cacert_additionalcerts | default([]) | selectattr('k8s_namespace', 'defined') | list | length > 0)
+          or (cacert_clientcerts | default([]) | selectattr('k8s_namespace', 'defined') | list | length > 0)
+          or (cacert_k8s_servercerts | default([]) | length > 0)
+          or (cacert_k8s_clientcerts | default([]) | length > 0)
+        )
+      }}
+
+- name: "MMN cacert - Prepare Kubernetes connection"
+  ansible.builtin.include_tasks: ca_instance_k8s_prepare.yml
+  when: _cacert_k8s_enabled | bool
+
 # CERTS
 - name: "MMN cacert - Manage CA key and cert"
   ansible.builtin.include_tasks: ca_instance.yml

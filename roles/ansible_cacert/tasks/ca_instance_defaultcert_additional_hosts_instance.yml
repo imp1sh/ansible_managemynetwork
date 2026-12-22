@@ -1,7 +1,7 @@
 ---
 - name: "MMN cacert - Default cert other host paths must exist"
   delegate_to: "{{ cacert_defaultcert_additionalhost.targethost }}"
-  become: True
+  become: true
   ansible.builtin.file:
     state: directory
     path: "{{ cacert_defaultcert_additionalhost.targethostpath }}"
@@ -10,9 +10,20 @@
 
 - name: "MMN cacert - Copy default cert also to other hosts"
   delegate_to: "{{ cacert_defaultcert_additionalhost.targethost }}"
-  become: True
+  become: true
   ansible.builtin.copy:
     content: "{{ cacert_defaultcert_existing.content | b64decode }}"
     dest: "{{ cacert_defaultcert_additionalhost.targethostpath }}/{{ cacert_filename_defaultcert }}"
     owner: "{{ cacert_defaultcert_additionalhost.targethostuser | default(omit) }}"
     group: "{{ cacert_defaultcert_additionalhost.targethostgroup | default(omit) }}"
+
+- name: "MMN cacert - Copy default key also to other hosts"
+  delegate_to: "{{ cacert_defaultcert_additionalhost.targethost }}"
+  become: true
+  ansible.builtin.copy:
+    content: "{{ cacert_defaultkey_existing.content | b64decode }}"
+    dest: "{{ cacert_defaultcert_additionalhost.targethostpath }}/{{ cacert_filename_defaultkey }}"
+    mode: "0600"
+    owner: "{{ cacert_defaultcert_additionalhost.targethostuser | default(omit) }}"
+    group: "{{ cacert_defaultcert_additionalhost.targethostgroup | default(omit) }}"
+  when: cacert_defaultcert_additionalhost.alsokey | default(false) | bool

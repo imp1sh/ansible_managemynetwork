@@ -1,0 +1,23 @@
+---
+- name: "MMN cacert - k8s - Validate connection variables"
+  ansible.builtin.assert:
+    that:
+      - cacert_k8s_api_url is defined
+      - cacert_k8s_api_url | length > 0
+      - cacert_k8s_api_token is defined
+      - cacert_k8s_api_token | length > 0
+      - cacert_k8s_ca_b64 is defined
+      - cacert_k8s_ca_b64 | length > 0
+    fail_msg: >-
+      A k8s_namespace or k8s-only cert list is configured but k8s connection vars are missing.
+      Need: cacert_k8s_api_url, cacert_k8s_api_token, cacert_k8s_ca_b64.
+    success_msg: "k8s connection variables are set"
+  run_once: true
+
+- name: "MMN cacert - k8s - Decode CA cert to file on controller"
+  ansible.builtin.copy:
+    dest: "{{ cacert_k8s_ca_file }}"
+    content: "{{ cacert_k8s_ca_b64 | b64decode }}"
+    mode: "0600"
+  delegate_to: localhost
+  run_once: true

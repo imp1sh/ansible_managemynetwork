@@ -4,11 +4,11 @@
   ansible.builtin.copy:
     content: "{{ cacert_ca_cert.certificate }}"
     dest: "{{ cacert_path_cacert_targethost }}"
-    backup: True
+    backup: true
   when:
-    - cacert_ca.value.state | default('present') == 'present'
+    - _cacert_ca_state == 'present'
     - ansible_distribution != 'OpenWrt'
-    - not cacert_runimagebuilder | default(false) | bool
+    - not _cacert_runimagebuilder
   notify: "MMN cacert - Update trust store"
 
 - name: "MMN cacert - Remove legacy .pem CA cert artifact from target host"
@@ -17,10 +17,10 @@
     path: "{{ cacert_openssl_path_certificate_ca }}/{{ cacert_ca.key }}_ca_{{ cacert_tag_certificate }}.pem"
     state: absent
   when:
-    - cacert_ca.value.state | default('present') == 'present'
+    - _cacert_ca_state == 'present'
     - cacert_openssl_suffix_certificate_ca != 'pem'
     - ansible_distribution != 'OpenWrt'
-    - not cacert_runimagebuilder | default(false) | bool
+    - not _cacert_runimagebuilder
   notify: "MMN cacert - Update trust store"
 
 - name: "MMN cacert - Merge CA cert into OpenWrt trust bundle"
@@ -32,8 +32,8 @@
     block: "{{ cacert_ca_cert.certificate }}"
   when:
     - ansible_distribution == 'OpenWrt'
-    - not cacert_runimagebuilder | default(false) | bool
-    - cacert_ca.value.state | default('present') == 'present'
+    - not _cacert_runimagebuilder
+    - _cacert_ca_state == 'present'
 
 - name: "MMN cacert - Remove CA cert from target host"
   become: "{{ _cacert_become }}"
@@ -41,9 +41,9 @@
     path: "{{ cacert_path_cacert_targethost }}"
     state: absent
   when:
-    - cacert_ca.value.state | default('present') == 'absent'
+    - _cacert_ca_state == 'absent'
     - ansible_distribution != 'OpenWrt'
-    - not cacert_runimagebuilder | default(false) | bool
+    - not _cacert_runimagebuilder
   notify: "MMN cacert - Update trust store"
 
 - name: "MMN cacert - Remove CA cert from OpenWrt trust bundle"
@@ -54,15 +54,15 @@
     marker: "# {mark} ANSIBLE_MANAGEMYNETWORK_ANSIBLE_CACERT {{ cacert_filename_cacert }}"
   when:
     - ansible_distribution == 'OpenWrt'
-    - not cacert_runimagebuilder | default(false) | bool
-    - cacert_ca.value.state | default('present') == 'absent'
+    - not _cacert_runimagebuilder
+    - _cacert_ca_state == 'absent'
 
-# ADDITIONAL PATH
+# ADDITIONAL PATHS
 - name: "MMN cacert - Additional paths block"
   when:
     - cacert_cacert_additionalpaths is defined
-    - cacert_ca.value.state | default('present') == 'present'
-    - not cacert_runimagebuilder | default(false) | bool
+    - _cacert_ca_state == 'present'
+    - not _cacert_runimagebuilder
   block:
     - name: "MMN cacert - Make sure additional paths exist"
       become: "{{ _cacert_become }}"
@@ -79,7 +79,6 @@
       ansible.builtin.copy:
         content: "{{ cacert_ca_cert.certificate }}"
         dest: "{{ additionalpaths.dest }}/{{ cacert_filename_cacert }}"
-        remote_src: True
         owner: "{{ additionalpaths.user | default(omit) }}"
         group: "{{ additionalpaths.group | default(omit) }}"
       loop: "{{ cacert_cacert_additionalpaths }}"
@@ -92,10 +91,9 @@
   ansible.builtin.file:
     path: "{{ additionalpaths.dest }}/{{ cacert_filename_cacert }}"
     state: absent
-  loop: "{{ cacert_cacert_additionalpaths }}"
+  loop: "{{ cacert_cacert_additionalpaths | default([]) }}"
   loop_control:
     loop_var: "additionalpaths"
   when:
-    - cacert_cacert_additionalpaths is defined
-    - (additionalpaths.state | default('present') == 'absent') or (cacert_ca.value.state | default('present') == 'absent')
-    - not cacert_runimagebuilder | default(false) | bool
+    - (additionalpaths.state | default('present') == 'absent') or (_cacert_ca_state == 'absent')
+    - not _cacert_runimagebuilder

@@ -3,46 +3,34 @@
 # the system trust store (where our CA cert already lives).
 # Chrome/Chromium use the system trust store natively and need nothing extra.
 #
-# Additionally, import the CA cert directly into every Firefox/LibreWolf
-# NSS profile database via certutil.  ImportEnterpriseRoots on Linux reads
-# from the OS trust store, but in practice misses some CAs (notably ECC
-# alternates).  Direct NSS import guarantees the CA is trusted regardless.
+# Also discover NSS profile databases once per host; the per-CA CA import is
+# done in ca_instance_browser_trust_import.yml.
 
-- name: "MMN cacert - Detect Firefox"
-  ansible.builtin.shell: "command -v firefox 2>/dev/null"
+- name: "MMN cacert - Detect browser tooling"
+  ansible.builtin.shell: |
+    for bin in firefox librewolf certutil; do
+      command -v "$bin" >/dev/null 2>&1 && echo "$bin"
+    done
+    exit 0
   args:
     executable: /bin/sh
-  register: _cacert_firefox_bin
+  register: _cacert_browser_bins
   changed_when: false
-  failed_when: false
 
-- name: "MMN cacert - Detect LibreWolf"
-  ansible.builtin.shell: "command -v librewolf 2>/dev/null"
-  args:
-    executable: /bin/sh
-  register: _cacert_librewolf_bin
-  changed_when: false
-  failed_when: false
-
-- name: "MMN cacert - Detect certutil"
-  ansible.builtin.shell: "command -v certutil 2>/dev/null"
-  args:
-    executable: /bin/sh
-  register: _cacert_certutil_bin
-  changed_when: false
-  failed_when: false
-
-- name: "MMN cacert - Ensure Firefox policies directory exists"
+- name: "MMN cacert - Ensure browser policy directories exist"
   become: "{{ _cacert_become }}"
   ansible.builtin.file:
     state: directory
-    path: /etc/firefox/policies
-  when: _cacert_firefox_bin.rc == 0
+    path: "/etc/{{ item }}/policies"
+  loop:
+    - firefox
+    - librewolf
+  when: item in _cacert_browser_bins.stdout_lines
 
-- name: "MMN cacert - Deploy Firefox enterprise policy"
+- name: "MMN cacert - Deploy browser enterprise policies"
   become: "{{ _cacert_become }}"
   ansible.builtin.copy:
-    dest: /etc/firefox/policies/policies.json
+    dest: "/etc/{{ item }}/policies/policies.json"
     content: |
       {
         "policies": {
@@ -51,79 +39,38 @@
           }
         }
       }
-  when: _cacert_firefox_bin.rc == 0
+  loop:
+    - firefox
+    - librewolf
+  when: item in _cacert_browser_bins.stdout_lines
 
-- name: "MMN cacert - Ensure LibreWolf policies directory exists"
-  become: "{{ _cacert_become }}"
-  ansible.builtin.file:
-    state: directory
-    path: /etc/librewolf/policies
-  when: _cacert_librewolf_bin.rc == 0
-
-- name: "MMN cacert - Deploy LibreWolf enterprise policy"
-  become: "{{ _cacert_become }}"
-  ansible.builtin.copy:
-    dest: /etc/librewolf/policies/policies.json
-    content: |
-      {
-        "policies": {
-          "Certificates": {
-            "ImportEnterpriseRoots": true
-          }
-        }
-      }
-  when: _cacert_librewolf_bin.rc == 0
-
-# ── Direct NSS DB import (Firefox) ──
-- name: "MMN cacert - Find Firefox NSS profile databases"
+- name: "MMN cacert - Find browser NSS profile databases"
   ansible.builtin.find:
-    paths: "{{ item }}"
+    paths: >-
+      {{
+        (['/home/' ~ ansible_user_id ~ '/.mozilla/firefox'] if 'firefox' in _cacert_browser_bins.stdout_lines else [])
+        + (['/home/' ~ ansible_user_id ~ '/.librewolf'] if 'librewolf' in _cacert_browser_bins.stdout_lines else [])
+      }}
     patterns: "cert9.db"
     recurse: true
     hidden: true
-  loop:
-    - "/home/{{ ansible_user_id }}/.mozilla/firefox"
-  register: _cacert_ff_nss_find
+  register: _cacert_browser_nss_find
   when:
-    - _cacert_firefox_bin.rc == 0
-    - _cacert_certutil_bin.rc == 0
+    - _cacert_browser_bins.stdout_lines | intersect(['firefox', 'librewolf']) | length > 0
+    - "'certutil' in _cacert_browser_bins.stdout_lines"
 
-- name: "MMN cacert - Import CA into Firefox NSS databases"
-  ansible.builtin.command: >-
-    certutil -A -d sql:{{ item.path | dirname }}
-    -n '{{ cacert_ca.value.common_name | default(cacert_ca.key) }}'
-    -t 'CT,C,C'
-    -i '{{ cacert_path_cacert }}'
-  loop: "{{ _cacert_ff_nss_find.results | map(attribute='files') | flatten | list }}"
-  changed_when: false
-  failed_when: false
-  when:
-    - _cacert_firefox_bin.rc == 0
-    - _cacert_certutil_bin.rc == 0
-
-# ── Direct NSS DB import (LibreWolf) ──
-- name: "MMN cacert - Find LibreWolf NSS profile databases"
-  ansible.builtin.find:
-    paths: "{{ item }}"
-    patterns: "cert9.db"
-    recurse: true
-    hidden: true
-  loop:
-    - "/home/{{ ansible_user_id }}/.librewolf"
-  register: _cacert_lw_nss_find
-  when:
-    - _cacert_librewolf_bin.rc == 0
-    - _cacert_certutil_bin.rc == 0
-
-- name: "MMN cacert - Import CA into LibreWolf NSS databases"
-  ansible.builtin.command: >-
-    certutil -A -d sql:{{ item.path | dirname }}
-    -n '{{ cacert_ca.value.common_name | default(cacert_ca.key) }}'
-    -t 'CT,C,C'
-    -i '{{ cacert_path_cacert }}'
-  loop: "{{ _cacert_lw_nss_find.results | map(attribute='files') | flatten | list }}"
-  changed_when: false
-  failed_when: false
-  when:
-    - _cacert_librewolf_bin.rc == 0
-    - _cacert_certutil_bin.rc == 0
+- name: "MMN cacert - Collect browser NSS profile directories"
+  ansible.builtin.set_fact:
+    _cacert_browser_nss_dirs: >-
+      {{
+        (
+          _cacert_browser_nss_find.results | default([])
+          | selectattr('files', 'defined')
+          | map(attribute='files')
+          | flatten
+          | map(attribute='path')
+          | map('dirname')
+          | unique
+          | list
+        )
+      }}

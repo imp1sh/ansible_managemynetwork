@@ -1,31 +1,27 @@
 ---
-# PRIVATE KEY
-- name: "MMN cacert - Remove ca private key"
+# CA PRIVATE KEY - CA MANAGER HOST
+- name: "MMN cacert - Remove CA private key"
   delegate_to: "{{ cacert_ca_manager_host }}"
   become: true
   ansible.builtin.file:
     path: "{{ cacert_path_cakey }}"
     state: absent
-  when: cacert_ca.value.state | default('present') == 'absent'
-  run_once: True
+  when: _cacert_ca_state == 'absent'
+  run_once: true
 
-- name: "MMN cacert _ Make sure CA private key path is present"
+- name: "MMN cacert - Ensure CA key and cert directories exist"
   become: true
   delegate_to: "{{ cacert_ca_manager_host }}"
   ansible.builtin.file:
     state: directory
-    path: "{{ cacert_openssl_path_key_ca }}"
-  when:
-    - cacert_ca.value.state | default('present') == 'present'
-
-- name: "MMN cacert _ Make sure CA cert path is present"
-  become: true
-  delegate_to: "{{ cacert_ca_manager_host }}"
-  ansible.builtin.file:
-    state: directory
-    path: "{{ cacert_openssl_path_certificate_ca }}"
-  when:
-    - cacert_ca.value.state | default('present') == 'present'
+    path: "{{ _cacert_ca_dir }}"
+  loop:
+    - "{{ _cacert_ca_path_key_ca }}"
+    - "{{ _cacert_ca_path_certificate_ca }}"
+  loop_control:
+    loop_var: _cacert_ca_dir
+  when: _cacert_ca_state == 'present'
+  run_once: true
 
 - name: "MMN cacert - Make sure CA private key is installed"
   become: true
@@ -54,6 +50,5 @@
     type: "{{ cacert_ca.value.key.type | default(omit) }}"
     unsafe_writes: "{{ cacert_ca.value.key.unsafe_writes | default(omit) }}"
   register: cacert_ca_privatekey
-  run_once: True
-  when:
-    - cacert_ca.value.state | default('present') == 'present'
+  run_once: true
+  when: _cacert_ca_state == 'present'

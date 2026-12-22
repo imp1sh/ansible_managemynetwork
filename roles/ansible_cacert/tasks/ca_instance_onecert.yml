@@ -9,22 +9,18 @@
 #                       additionalpaths, key_additionalpaths
 
 - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Build path vars"
-  ansible.builtin.include_tasks: vars_paths_onecert.yml
+  ansible.builtin.set_fact:
+    _cacert_onecert_filename: "{{ cacert_ca.key }}_{{ _cacert_cert_spec.id }}_{{ cacert_tag_certificate }}.pem"
+    _cacert_onekey_filename: "{{ cacert_ca.key }}_{{ _cacert_cert_spec.id }}_{{ cacert_tag_privatekey }}.pem"
+    _cacert_onecert_path: "{{ cacert_openssl_path_certificate_server }}/{{ cacert_ca.key }}_{{ _cacert_cert_spec.id }}_{{ cacert_tag_certificate }}.pem"
+    _cacert_onekey_path: "{{ cacert_openssl_path_key_server }}/{{ cacert_ca.key }}_{{ _cacert_cert_spec.id }}_{{ cacert_tag_privatekey }}.pem"
 
 # --- KEY ---
 - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Key present block"
   when:
-    - cacert_ca.value.state | default('present') == 'present'
+    - _cacert_ca_state == 'present'
     - _cacert_cert_spec.state | default('present') == 'present'
   block:
-    - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Make sure key directory exists"
-      become: "{{ _cacert_become }}"
-      ansible.builtin.file:
-        state: directory
-        path: "{{ cacert_openssl_path_key_server }}"
-        mode: "0755"
-      delegate_to: "{{ _cacert_target_host }}"
-
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Create private key"
       become: "{{ _cacert_become }}"
       community.crypto.openssl_privatekey:
@@ -46,14 +42,14 @@
         loop_var: "additionalpaths"
       when:
         - additionalpaths.state | default('present') == 'present'
-        - not cacert_runimagebuilder | default(false) | bool
+        - not _cacert_runimagebuilder
       delegate_to: "{{ _cacert_target_host }}"
 
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Write private key to additional paths"
       become: "{{ _cacert_become }}"
       ansible.builtin.copy:
         src: "{{ _cacert_onekey_path }}"
-        remote_src: True
+        remote_src: true
         dest: "{{ additionalpaths.dest }}/{{ _cacert_onekey_filename }}"
         mode: "0600"
         owner: "{{ additionalpaths.user | default(omit) }}"
@@ -63,7 +59,7 @@
         loop_var: "additionalpaths"
       when:
         - additionalpaths.state | default('present') == 'present'
-        - not cacert_runimagebuilder | default(false) | bool
+        - not _cacert_runimagebuilder
       delegate_to: "{{ _cacert_target_host }}"
 
 - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Remove private key"
@@ -72,7 +68,7 @@
     path: "{{ _cacert_onekey_path }}"
     state: absent
   when:
-    - (cacert_ca.value.state | default('present') == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
+    - (_cacert_ca_state == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
   delegate_to: "{{ _cacert_target_host }}"
 
 - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Remove private key from additional paths"
@@ -84,28 +80,38 @@
   loop_control:
     loop_var: "additionalpaths"
   when:
-    - (additionalpaths.state | default('present') == 'absent') or (cacert_ca.value.state | default('present') == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
-    - not cacert_runimagebuilder | default(false) | bool
+    - (additionalpaths.state | default('present') == 'absent') or (_cacert_ca_state == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
+    - not _cacert_runimagebuilder
   delegate_to: "{{ _cacert_target_host }}"
 
 # --- CERT ---
 - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Cert present block"
   when:
-    - cacert_ca.value.state | default('present') == 'present'
+    - _cacert_ca_state == 'present'
     - _cacert_cert_spec.state | default('present') == 'present'
   block:
-    - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Check if cert exists"
-      ansible.builtin.stat:
-        path: "{{ _cacert_onecert_path }}"
-      register: _cacert_onecert_stat
-      delegate_to: "{{ _cacert_target_host }}"
-
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Read existing certificate"
       ansible.builtin.slurp:
         src: "{{ _cacert_onecert_path }}"
       register: _cacert_onecert_existing
-      when: _cacert_onecert_stat.stat.exists
+      failed_when: false
       delegate_to: "{{ _cacert_target_host }}"
+
+    - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Validate existing certificate is PEM"
+      ansible.builtin.set_fact:
+        _cacert_onecert_exists: "{{ _cacert_onecert_existing.content is defined }}"
+        _cacert_onecert_existing_pem: >-
+          {{
+            (
+              (_cacert_onecert_existing.content | default('') | b64decode)
+              if (
+                (_cacert_onecert_existing.content is defined)
+                and (((_cacert_onecert_existing.content | default('') | b64decode) is match('^-----BEGIN CERTIFICATE-----')))
+                and (((_cacert_onecert_existing.content | default('') | b64decode) is search('^[\x09\x0a\x0d\x20-\x7e]+$')))
+              )
+              else ''
+            )
+          }}
 
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Check if cert is expired"
       become: "{{ _cacert_become }}"
@@ -114,7 +120,7 @@
       register: _cacert_onecert_expiry
       changed_when: false
       failed_when: false
-      when: _cacert_onecert_stat.stat.exists
+      when: _cacert_onecert_exists | bool
       delegate_to: "{{ _cacert_target_host }}"
 
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Manage CSR"
@@ -157,12 +163,22 @@
           {%- if t[-1] == 'y' -%}{{ t[0] }}{{ (t[1:-1] | int) * 52 }}w{%- else -%}{{ t }}{%- endif -%}
 
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Sign certificate with our CA"
-      become: True
+      become: true
       delegate_to: "{{ cacert_ca_manager_host }}"
       community.crypto.x509_certificate_pipe:
         csr_content: "{{ _cacert_onecert_csr.csr }}"
-        content: "{{ (_cacert_onecert_existing.content | b64decode) if _cacert_onecert_stat.stat.exists else omit }}"
-        force: "{{ (_cacert_cert_spec.force | default(false) | bool) or ((_cacert_onecert_expiry.rc | default(0)) != 0) }}"
+        content: >-
+          {{
+            _cacert_onecert_existing_pem
+            if (_cacert_onecert_existing_pem | length > 0)
+            else omit
+          }}
+        force: >-
+          {{
+            (_cacert_cert_spec.force | default(false) | bool)
+            or ((_cacert_onecert_expiry.rc | default(0)) != 0)
+            or (_cacert_onecert_existing_pem | length == 0)
+          }}
         provider: ownca
         ownca_path: "{{ cacert_path_cacert }}"
         ownca_privatekey_path: "{{ cacert_path_cakey }}"
@@ -170,14 +186,6 @@
         ownca_not_after: "{{ _cacert_onecert_na }}"
         ownca_not_before: "{{ _cacert_onecert_nb }}"
       register: _cacert_onecert_result
-
-    - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Make sure cert directory exists"
-      become: "{{ _cacert_become }}"
-      ansible.builtin.file:
-        state: directory
-        path: "{{ cacert_openssl_path_certificate_server }}"
-        mode: "0755"
-      delegate_to: "{{ _cacert_target_host }}"
 
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Write cert to file"
       become: "{{ _cacert_become }}"
@@ -199,14 +207,14 @@
         loop_var: "additionalpaths"
       when:
         - additionalpaths.state | default('present') == 'present'
-        - not cacert_runimagebuilder | default(false) | bool
+        - not _cacert_runimagebuilder
       delegate_to: "{{ _cacert_target_host }}"
 
     - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Write cert to additional paths"
       become: "{{ _cacert_become }}"
       ansible.builtin.copy:
         src: "{{ _cacert_onecert_path }}"
-        remote_src: True
+        remote_src: true
         dest: "{{ additionalpaths.dest }}/{{ _cacert_onecert_filename }}"
         owner: "{{ additionalpaths.user | default(omit) }}"
         group: "{{ additionalpaths.group | default(omit) }}"
@@ -215,7 +223,7 @@
         loop_var: "additionalpaths"
       when:
         - additionalpaths.state | default('present') == 'present'
-        - not cacert_runimagebuilder | default(false) | bool
+        - not _cacert_runimagebuilder
       delegate_to: "{{ _cacert_target_host }}"
 
 - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Remove cert"
@@ -224,7 +232,7 @@
     path: "{{ _cacert_onecert_path }}"
     state: absent
   when:
-    - (cacert_ca.value.state | default('present') == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
+    - (_cacert_ca_state == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
   delegate_to: "{{ _cacert_target_host }}"
 
 - name: "MMN cacert - {{ _cacert_cert_label | capitalize }} cert - Remove cert from additional paths"
@@ -236,6 +244,6 @@
   loop_control:
     loop_var: "additionalpaths"
   when:
-    - (additionalpaths.state | default('present') == 'absent') or (cacert_ca.value.state | default('present') == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
-    - not cacert_runimagebuilder | default(false) | bool
+    - (additionalpaths.state | default('present') == 'absent') or (_cacert_ca_state == 'absent') or (_cacert_cert_spec.state | default('present') == 'absent')
+    - not _cacert_runimagebuilder
   delegate_to: "{{ _cacert_target_host }}"

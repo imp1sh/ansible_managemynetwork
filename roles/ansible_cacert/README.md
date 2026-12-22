@@ -18,6 +18,17 @@ Role supports:
 - `python3-cryptography` for handling CSR stuff on the target machine and the CA management host.
 - When using OpenWrt imagebuilder support, the `ansible_openwrtimagebuilder` role must be run first to set up the imagebuilder environment.
 
+## Upgrade notes: task-flow rework (non-breaking)
+
+No user-facing variable was renamed or removed. Generated filenames and paths are unchanged. What you may notice on the first run after upgrading:
+
+- **Client PKCS#12 bundles are rebuilt once.** They are now created by `community.crypto.openssl_pkcs12` instead of the `openssl` CLI. After that they only change when the cert or key changes.
+- **Invalid existing certificates are replaced.** A cert file that is not valid PEM (e.g. a DER cert left by OpenWrt's uhttpd) is treated as missing and re-issued instead of crashing the run.
+- **Per-entry client cert settings are now honoured.** `type`, `bitsize`, `curve`, `passphrase` and `pkcs12` set on a single `cacert_clientcerts` entry used to be ignored in favour of the global `cacert_clientcert_*` values. If you set them, the key is regenerated once to match.
+- **`state: absent` cleans up more.** A client cert with `state: absent` no longer generates a new cert first, and its private key is removed too. A CA with `state: absent` also removes the client certs and k8s Secrets it issued.
+- **k8s settings are validated up front.** If any cert has a `k8s_namespace` or a k8s-only cert list is set, the run fails early unless `cacert_k8s_api_url`, `cacert_k8s_api_token` and `cacert_k8s_ca_b64` are all set.
+- Internal facts that were never documented as an interface (`cacert_filename_client*_suffix`, `stat_certificate_ca`, `stat_certificate_client`, ...) are gone. Use the documented `cacert_path_*` / `cacert_filename_*` facts.
+
 ## Migration from `cacert_servercert_*` (breaking)
 
 Before this release the per-host server cert was controlled by `cacert_servercert_*` and `cacert_serverkey_*` variables. Those have been renamed to `cacert_defaultcert_*` and `cacert_defaultkey_*` to distinguish them clearly from the new `cacert_additionalcerts` feature. To upgrade, rename your variables:
@@ -62,7 +73,7 @@ The generated cert/key filenames are unchanged for the default cert (still `<cak
 | cacert_clientcert_pkcs12 | Generate a PKCS#12 bundle (.p12) alongside cert+key for browser import. | true | Boolean | No |
 | cacert_clientcert_pkcs12_passphrase | Passphrase protecting the PKCS#12 bundle. Empty string = no password. Vault this for production use. | "" | String | No |
 | cacert_clientcert_type | Key type for client certificates (RSA or ECC). | RSA | String | No |
-| cacert_clientcerts | Optional list of client certificate definitions. Each entry should contain: common_name, dest, state, user, group, not_after, not_before. | [] | List | No |
+| cacert_clientcerts | Optional list of client certificate definitions. Each entry: common_name, dest (mandatory), state, user, group, not_after, not_before, type, bitsize, curve, passphrase, force, pkcs12 (bool), pkcs12_passphrase, k8s_namespace, additionalhosts. Unset fields inherit from the `cacert_clientcert_*` scalars. | [] | List | No |
 | cacert_defaultcert_additionalhosts | Optional list of additional hosts where the **default cert** should be copied. Each entry: targethost, targethostpath, targethostuser, targethostgroup, state, alsokey (bool). | - | List | No |
 | cacert_defaultcert_additionalpaths | Optional list of additional paths where the **default cert** should be copied. Each entry: dest, state, user, group. | - | List | No |
 | cacert_defaultcert_altnames | Optional list of Subject Alternative Names (SAN) for the **default cert**. Each entry: name, prefix (e.g., "DNS"). | - | List | No |
@@ -82,6 +93,7 @@ The generated cert/key filenames are unchanged for the default cert (still `<cak
 | cacert_defaultcert_state_or_province_name | State or province name for the **default cert**. | - | String | No |
 | cacert_defaultcert_type | Key type for the **default cert** (RSA or ECC). | RSA | String | No |
 | cacert_defaultkey_additionalpaths | Optional list of additional paths where the **default cert** private key should be copied. Each entry: dest, state, user, group. | - | List | No |
+| cacert_k8s_ca_file | Controller-side file the decoded `cacert_k8s_ca_b64` is written to for API TLS verification. | /tmp/cacert_k8s_ca.pem | String | No |
 | cacert_deployroot | Base path prefix for certificate and key files. Used for OpenWrt imagebuilder support. Automatically set by `ansible_openwrtimagebuilder` role. | "/" | String | No |
 | cacert_runimagebuilder | Flag indicating if running in OpenWrt imagebuilder mode. Must be set to `true` manually when using imagebuilder. When true, skips package installation and trust store updates. | false | Boolean | No |
 | cacert_tag_certificate | Filename tag for certificates. | certificate | String | No |
@@ -101,7 +113,6 @@ Variables created by the role during execution. Do not set these manually.
 | cacert_ca_privatekey | CA private key created/read by the role. | Dict (from ansible register) |
 | cacert_clientcert_result | Client certificate created/signed by the role. | Dict (from ansible register) |
 | cacert_defaultcert_existing | Contents of existing default cert when present. | Dict (from ansible register) |
-| cacert_defaultcert_result | Default cert created/signed by the role. | Dict (from ansible register) |
 | cacert_defaultkey_existing | Contents of existing default cert private key when copying to additional hosts. | Dict (from ansible register) |
 | cacert_filename_cacert | Generated filename for CA certificate. | String |
 | cacert_filename_cakey | Generated filename for CA private key. | String |
@@ -113,7 +124,6 @@ Variables created by the role during execution. Do not set these manually.
 | cacert_path_cacert | Full path to CA certificate on CA manager host. | String |
 | cacert_path_cacert_targethost | Full path to CA certificate on target host. | String |
 | cacert_path_cakey | Full path to CA private key on CA manager host. | String |
-| cacert_path_cakey_targethost | Full path to CA private key on target host (if copied). | String |
 | cacert_path_clientcert | Full path to client certificate. | String |
 | cacert_path_clientkey | Full path to client private key. | String |
 | cacert_path_clientpkcs12 | Full path to client PKCS#12 bundle. | String |
@@ -136,83 +146,47 @@ This can of course also be the ansible management host but I strongly suggest no
 
 ## Basic workflow
 
+Task files (all under `tasks/`):
+
+| File | Purpose |
+| - | - |
+| `main.yml` | Validation, CA manager + target OS paths (resolved once), packages, browser policies, k8s connection prep, loop over `cacert_cas`. |
+| `checks.yml` | Input validation. |
+| `ca_instance.yml` | Per CA: paths, CA key/cert, trust store, default cert, additional certs, client certs, k8s-only certs. |
+| `ca_instance_cakey.yml` / `ca_instance_cacert.yml` | CA private key and self-signed CA cert on the CA manager host. |
+| `ca_instance_cacert_targethost.yml` | CA cert into the target trust store (+ additional paths). |
+| `ca_instance_browser_trust.yml` / `ca_instance_browser_trust_import.yml` | Firefox/LibreWolf policies and NSS profile discovery (once per host) / per-CA NSS import. |
+| `ca_instance_onecert.yml` | Generic server cert pipeline (default cert and every additional cert). |
+| `ca_instance_defaultcert_additional_hosts*.yml` | Copy the default cert (and optionally its key) to other hosts. |
+| `ca_instance_clientcert.yml` | Client key, cert and PKCS#12 bundle; includes additional-host and k8s distribution. |
+| `ca_instance_clientcert_additional_hosts*.yml` | Copy the PKCS#12 bundle to other hosts and import it into NSS. |
+| `ca_instance_k8s_prepare.yml` / `ca_instance_k8s_secret.yml` | Validate k8s vars and write the CA file once / create or delete one TLS Secret. |
+| `ca_instance_k8s_cert.yml` | Generic pipeline for k8s-only server and client certs. |
+
+Existing certificates are only reused when they are valid PEM; anything else (e.g. a DER file left behind by another tool) is treated as missing and replaced.
+
 ```mermaid
 flowchart TD
-    Start([main.yml Start]) --> DetectImagebuilder{Detect<br/>imagebuilder?}
-    DetectImagebuilder -->|openwrt_imagebuilder_deployroot<br/>defined| SetImagebuilder[Set cacert_runimagebuilder: true]
-    DetectImagebuilder -->|Not defined| LoadOSVars[Load OS vars<br/>distribution/family specific]
-    SetImagebuilder --> LoadOSVars
-    LoadOSVars --> InstallPackages{Imagebuilder<br/>mode?}
-    InstallPackages -->|No| InstallPkgs[Install required packages<br/>python3-cryptography]
-    InstallPackages -->|Yes| SkipPkgs[Skip package installation]
-    InstallPkgs --> LoopCA[Loop over cacert_cas]
-    SkipPkgs --> LoopCA
-    
-    LoopCA --> CAInstance[ca_instance.yml]
-    
-    CAInstance --> GatherFacts[Gather facts for CA Manager Host]
-    GatherFacts --> LoadOSVarsCA[Load OS vars for CA Manager Host]
-    LoadOSVarsCA --> VarsPathsCA[vars_paths_ca.yml<br/>Build CA paths]
-    
-    VarsPathsCA --> CAKey{CA state?}
-    CAKey -->|absent| RemoveCAKey[Remove CA Key]
-    CAKey -->|present| CreateCAKey[ca_instance_cakey.yml<br/>Create/Read CA Key]
-    
-    RemoveCAKey --> CACert[ca_instance_cacert.yml]
-    CreateCAKey --> CACert
-    
-    CACert --> CheckCACert{CA Cert exists?}
-    CheckCACert -->|Yes| ReadCACert[Read existing CA Cert]
-    CheckCACert -->|No| CreateCSR[Create CSR for CA]
-    ReadCACert --> CreateCSR
-    CreateCSR --> SignCA[Sign CA Cert self-signed]
-    SignCA --> WriteCA[Write CA Cert to CA Manager Host]
-    
-    WriteCA --> LoadOSVarsTarget[Load OS vars for Target Host]
-    LoadOSVarsTarget --> VarsPathsCATarget[vars_paths_ca_targethost.yml<br/>Build CA paths for target]
-    VarsPathsCATarget --> VarsPathsDefault[vars_paths_defaultcert.yml<br/>Build default cert/key paths]
-    
-    VarsPathsDefault --> CACertTarget[ca_instance_cacert_targethost.yml<br/>Install CA Cert on Target Host]
-    CACertTarget --> AdditionalPathsCA{Additional paths<br/>defined?}
-    AdditionalPathsCA -->|Yes| CopyCAAdditional[Copy CA Cert to additional paths]
-    AdditionalPathsCA -->|No| DefaultKey
-    
-    CopyCAAdditional --> DefaultKey[ca_instance_defaultkey.yml<br/>Create Default Key on Target]
-    
-    DefaultKey --> DefaultKeyAdditional{Additional hosts<br/>for default key?}
-    DefaultKeyAdditional -->|Yes| DefaultKeyAddHosts[ca_instance_defaultkey_additional_hosts.yml<br/>Copy Default Key to additional hosts]
-    DefaultKeyAdditional -->|No| DefaultCert
-    
-    DefaultKeyAddHosts --> DefaultCert[ca_instance_defaultcert.yml<br/>Create CSR and Sign Default Cert]
-    DefaultCert --> DefaultCertAdditional{Additional hosts<br/>for default cert?}
-    DefaultCertAdditional -->|Yes| DefaultCertAddHosts[ca_instance_defaultcert_additional_hosts.yml<br/>Copy Default Cert to additional hosts]
-    DefaultCertAdditional -->|No| ClientCerts
-    
-    DefaultCertAddHosts --> ClientCerts{Client certs<br/>defined?}
-    ClientCerts -->|No| UpdateTrustStore
-    ClientCerts -->|Yes| LoopClient[Loop over cacert_clientcerts]
-    
-    LoopClient --> ClientKey[ca_instance_clientkey.yml<br/>Create Client Key]
-    ClientKey --> ClientCert[ca_instance_clientcert.yml<br/>Create CSR and Sign Client Cert]
-    ClientCert --> MoreClients{More client<br/>certs?}
-    MoreClients -->|Yes| LoopClient
-    MoreClients -->|No| UpdateTrustStore
-    
-    UpdateTrustStore{OpenWrt or<br/>Imagebuilder?} -->|No| UpdateTrust[Update trust store]
-    UpdateTrustStore -->|Yes| MoreCAs
-    UpdateTrust --> MoreCAs{More CAs<br/>in loop?}
-    MoreCAs -->|Yes| LoopCA
-    MoreCAs -->|No| EndProcess([End])
-    
-    style Start fill:#90EE90
-    style EndProcess fill:#FFB6C1
-    style CAKey fill:#FFE4B5
-    style CACert fill:#FFE4B5
-    style DefaultKeyAdditional fill:#E6E6FA
-    style DefaultCertAdditional fill:#E6E6FA
-    style ClientCerts fill:#E6E6FA
-    style AdditionalPathsCA fill:#E6E6FA
-    style MoreCAs fill:#E6E6FA
+    Start([main.yml]) --> Checks[checks.yml]
+    Checks --> OSVars[Resolve CA manager + target OS paths once]
+    OSVars --> Pkgs{Imagebuilder?}
+    Pkgs -->|No| InstallPkgs[Install python3-cryptography]
+    Pkgs -->|Yes| Browser
+    InstallPkgs --> Browser[Browser policies + NSS discovery]
+    Browser --> K8sPrep{k8s configured?}
+    K8sPrep -->|Yes| K8sPrepTasks[Validate vars, write CA file]
+    K8sPrep -->|No| LoopCA
+    K8sPrepTasks --> LoopCA[Loop cacert_cas: ca_instance.yml]
+    LoopCA --> CAKey[CA key + CA cert on CA manager]
+    CAKey --> Trust[CA cert into target trust store + NSS import]
+    Trust --> Default[Default cert via onecert pipeline]
+    Default --> DefaultHosts[Default cert/key to additional hosts]
+    DefaultHosts --> Additional[Additional certs via onecert pipeline]
+    Additional --> Client[Client certs: key, cert, PKCS#12, additional hosts]
+    Client --> K8sOnly[k8s-only server/client certs]
+    K8sOnly --> More{More CAs?}
+    More -->|Yes| LoopCA
+    More -->|No| Handler[Handler: update trust store]
 ```
 
 ## Basic Ansible
@@ -585,7 +559,7 @@ Schema is identical to `cacert_clientcerts` except:
 - `common_name` is used as part of the k8s Secret name (`<ca>-client-<common_name>`)
 - Unset fields inherit from `cacert_clientcert_*` scalars
 
-**Lifecycle**: Both lists support `state: present` (generate + deploy) and `state: absent` (delete the TLS Secret from k8s). Temp files on the CA manager host are cleaned up after each run.
+**Lifecycle**: Both lists support `state: present` (generate + deploy) and `state: absent` (delete the TLS Secret from k8s). The temporary private key on the CA manager host is always removed after use, so k8s-only certs are re-issued on every run. Setting a CA to `state: absent` also deletes all Secrets that CA issued.
 
 **Summary of k8s deployment paths:**
 

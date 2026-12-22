@@ -11,11 +11,12 @@
 #     targethostuser:    owning unix user (also whose nssdb is targeted)
 #     targethostgroup:   owning unix group
 #     state:             present|absent (defaults to present)
-#     nss_import:        true|false (defaults true) — run pk12util into nssdb
+#     nss_import:        true|false (defaults true) - run pk12util into nssdb
 - name: "MMN cacert - Client cert additional hosts block"
   when:
+    - _cacert_ca_state == 'present'
     - cacert_clientcert.state | default('present') == 'present'
-    - cacert_clientcert_pkcs12 | default(true) | bool
+    - cacert_clientcert.pkcs12 | default(cacert_clientcert_pkcs12) | bool
   block:
     - name: "MMN cacert - Slurp existing client PKCS12 bundle"
       become: "{{ _cacert_become }}"
@@ -33,7 +34,7 @@
 
 - name: "MMN cacert - Remove client PKCS12 bundle from additional hosts"
   delegate_to: "{{ cacert_clientcert_additionalhost.targethost }}"
-  become: True
+  become: true
   ansible.builtin.file:
     path: "{{ cacert_clientcert_additionalhost.targethostpath }}/{{ cacert_filename_clientpkcs12 }}"
     state: absent
@@ -42,13 +43,19 @@
     loop_var: "cacert_clientcert_additionalhost"
   when:
     - cacert_clientcert.additionalhosts is defined
-    - cacert_clientcert.state | default('present') == 'absent'
+    - (_cacert_ca_state == 'absent') or (cacert_clientcert.state | default('present') == 'absent')
 
 - name: "MMN cacert - Remove client cert from NSS database on additional hosts"
   delegate_to: "{{ cacert_clientcert_additionalhost.targethost }}"
-  become: True
+  become: true
   ansible.builtin.command:
-    cmd: "certutil -D -d sql:{{ cacert_clientcert_additionalhost.targethostpath }}/nssdb -n {{ cacert_clientcert.common_name }}"
+    argv:
+      - certutil
+      - -D
+      - -d
+      - "sql:{{ cacert_clientcert_additionalhost.targethostpath }}/nssdb"
+      - -n
+      - "{{ cacert_clientcert.common_name }}"
   loop: "{{ cacert_clientcert.additionalhosts | default([]) }}"
   loop_control:
     loop_var: "cacert_clientcert_additionalhost"
@@ -56,5 +63,5 @@
   failed_when: false
   when:
     - cacert_clientcert.additionalhosts is defined
-    - cacert_clientcert.state | default('present') == 'absent'
+    - (_cacert_ca_state == 'absent') or (cacert_clientcert.state | default('present') == 'absent')
     - cacert_clientcert_additionalhost.nss_import | default(true) | bool

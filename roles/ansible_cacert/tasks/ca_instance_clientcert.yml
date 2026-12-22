@@ -1,40 +1,67 @@
 ---
-# Re-derive filename and path vars for the current cacert_clientcert loop
-# iteration. ca_instance_clientkey.yml (called in a preceding separate loop)
-# sets these as facts, but facts persist after that loop ends and retain the
-# LAST iteration's values. Without resetting them here, every iteration of
-# this loop would operate on the wrong client cert's filenames/paths — e.g.
-# distributing the last user's .p12 to every other user's additionalhosts.
-- name: "MMN cacert - Define filename vars"
+# Manage the private key, certificate, PKCS12 bundle, optional additional-host
+# distribution and optional k8s Secret for one cacert_clientcerts entry.
+- name: "MMN cacert - Build client cert path vars"
   ansible.builtin.set_fact:
-    cacert_filename_clientkey: "{{ cacert_clientcert.common_name }}{{ cacert_filename_clientkey_suffix }}"
-    cacert_filename_clientcert: "{{ cacert_clientcert.common_name }}{{ cacert_filename_clientcert_suffix }}"
-    cacert_filename_clientpkcs12: "{{ cacert_clientcert.common_name }}{{ cacert_filename_clientpkcs12_suffix }}"
+    cacert_filename_clientkey: "{{ _cacert_client_basename }}_{{ cacert_tag_clientkey }}.pem"
+    cacert_filename_clientcert: "{{ _cacert_client_basename }}_{{ cacert_tag_clientcert }}.pem"
+    cacert_filename_clientpkcs12: "{{ _cacert_client_basename }}_{{ cacert_tag_clientcert }}.p12"
+    cacert_path_clientkey: "{{ _cacert_client_dir }}/{{ _cacert_client_basename }}_{{ cacert_tag_clientkey }}.pem"
+    cacert_path_clientcert: "{{ _cacert_client_dir }}/{{ _cacert_client_basename }}_{{ cacert_tag_clientcert }}.pem"
+    cacert_path_clientpkcs12: "{{ _cacert_client_dir }}/{{ _cacert_client_basename }}_{{ cacert_tag_clientcert }}.p12"
+  vars:
+    _cacert_client_basename: "{{ cacert_clientcert.common_name }}_{{ cacert_ca.key }}_{{ inventory_hostname }}"
+    _cacert_client_dir: "{{ cacert_clientcert.dest }}"
 
-- name: "MMN cacert - Define path vars"
-  ansible.builtin.set_fact:
-    cacert_path_clientkey: "{{ cacert_clientcert.dest }}/{{ cacert_filename_clientkey }}"
-    cacert_path_clientcert: "{{ cacert_clientcert.dest }}/{{ cacert_filename_clientcert }}"
-    cacert_path_clientpkcs12: "{{ cacert_clientcert.dest }}/{{ cacert_filename_clientpkcs12 }}"
-
-- name: "MMN cacert - Client Cert shall be present block"
+- name: "MMN cacert - Client key and cert present block"
   when:
-    - cacert_ca.value.state | default('present') == 'present'
+    - _cacert_ca_state == 'present'
+    - cacert_clientcert.state | default('present') == 'present'
   block:
-    - name: "MMN cacert - Check if client cert exists"
+    - name: "MMN cacert - Make sure client cert path exists"
       become: "{{ _cacert_become }}"
-      ansible.builtin.stat:
-        path: "{{ cacert_path_clientcert }}"
-      register: stat_certificate_client
+      ansible.builtin.file:
+        state: directory
+        path: "{{ cacert_clientcert.dest }}"
       delegate_to: "{{ _cacert_target_host }}"
 
-    - name: "MMN cacert - Read existing certificate"
+    - name: "MMN cacert - Create client private key"
+      become: "{{ _cacert_become }}"
+      community.crypto.openssl_privatekey:
+        path: "{{ cacert_path_clientkey }}"
+        passphrase: "{{ cacert_clientcert.passphrase | default(cacert_clientcert_passphrase) | default(omit) }}"
+        size: "{{ cacert_clientcert.bitsize | default(cacert_clientcert_bitsize) }}"
+        type: "{{ cacert_clientcert.type | default(cacert_clientcert_type) }}"
+        curve: "{{ cacert_clientcert.curve | default(cacert_clientcert_curve) | default(omit) }}"
+        owner: "{{ cacert_clientcert.user | default(omit) }}"
+        group: "{{ cacert_clientcert.group | default(omit) }}"
+        mode: "0600"
+        backup: true
+      delegate_to: "{{ _cacert_target_host }}"
+
+    - name: "MMN cacert - Read existing client certificate"
       become: "{{ _cacert_become }}"
       ansible.builtin.slurp:
         src: "{{ cacert_path_clientcert }}"
       register: certificate_client
-      when: stat_certificate_client.stat.exists
+      failed_when: false
       delegate_to: "{{ _cacert_target_host }}"
+
+    - name: "MMN cacert - Validate existing client certificate is PEM"
+      ansible.builtin.set_fact:
+        _cacert_clientcert_exists: "{{ certificate_client.content is defined }}"
+        _cacert_clientcert_existing_pem: >-
+          {{
+            (
+              (certificate_client.content | default('') | b64decode)
+              if (
+                (certificate_client.content is defined)
+                and (((certificate_client.content | default('') | b64decode) is match('^-----BEGIN CERTIFICATE-----')))
+                and (((certificate_client.content | default('') | b64decode) is search('^[\x09\x0a\x0d\x20-\x7e]+$')))
+              )
+              else ''
+            )
+          }}
 
     - name: "MMN cacert - Check if client cert is expired"
       become: "{{ _cacert_become }}"
@@ -43,14 +70,14 @@
       register: _clientcert_expiry
       changed_when: false
       failed_when: false
-      when: stat_certificate_client.stat.exists
+      when: _cacert_clientcert_exists | bool
       delegate_to: "{{ _cacert_target_host }}"
 
-    - name: "MMN cacert - Manage client CSRs"
+    - name: "MMN cacert - Manage client CSR"
       become: "{{ _cacert_become }}"
       community.crypto.openssl_csr_pipe:
         privatekey_path: "{{ cacert_path_clientkey }}"
-        privatekey_passphrase: "{{ cacert_clientcert_passphrase | default(omit) }}"
+        privatekey_passphrase: "{{ cacert_clientcert.passphrase | default(cacert_clientcert_passphrase) | default(omit) }}"
         common_name: "{{ cacert_clientcert.common_name | default(inventory_hostname) }}"
       register: csr_client
       changed_when: false
@@ -59,19 +86,29 @@
     - name: "MMN cacert - Normalize client cert validity timespecs (y->w)"
       ansible.builtin.set_fact:
         _cacert_cli_na: >-
-          {%- set t = cacert_clientcert.not_after | default(cacert_clientcert_not_after) | default('+54w') -%}
+          {%- set t = cacert_clientcert.not_after | default(cacert_clientcert_not_after) -%}
           {%- if t[-1] == 'y' -%}{{ t[0] }}{{ (t[1:-1] | int) * 52 }}w{%- else -%}{{ t }}{%- endif -%}
         _cacert_cli_nb: >-
-          {%- set t = cacert_clientcert.not_before | default(cacert_clientcert_not_before) | default('-1d') -%}
+          {%- set t = cacert_clientcert.not_before | default(cacert_clientcert_not_before) -%}
           {%- if t[-1] == 'y' -%}{{ t[0] }}{{ (t[1:-1] | int) * 52 }}w{%- else -%}{{ t }}{%- endif -%}
 
     - name: "MMN cacert - Sign client certificate with our CA"
-      become: True
+      become: true
       delegate_to: "{{ cacert_ca_manager_host }}"
       community.crypto.x509_certificate_pipe:
         csr_content: "{{ csr_client.csr }}"
-        content: "{{ (certificate_client.content | b64decode) if stat_certificate_client.stat.exists else omit }}"
-        force: "{{ (cacert_clientcert.force | default(cacert_clientcert_force) | default(false) | bool) or ((_clientcert_expiry.rc | default(0)) != 0) }}"
+        content: >-
+          {{
+            _cacert_clientcert_existing_pem
+            if (_cacert_clientcert_existing_pem | length > 0)
+            else omit
+          }}
+        force: >-
+          {{
+            (cacert_clientcert.force | default(cacert_clientcert_force) | bool)
+            or ((_clientcert_expiry.rc | default(0)) != 0)
+            or (_cacert_clientcert_existing_pem | length == 0)
+          }}
         provider: ownca
         ownca_path: "{{ cacert_path_cacert }}"
         ownca_privatekey_path: "{{ cacert_path_cakey }}"
@@ -80,13 +117,6 @@
         ownca_not_before: "{{ _cacert_cli_nb }}"
       register: cacert_clientcert_result
 
-    - name: "MMN cacert - Make sure cert path exists"
-      become: "{{ _cacert_become }}"
-      ansible.builtin.file:
-        state: directory
-        path: "{{ cacert_path_clientcert | dirname }}"
-      delegate_to: "{{ _cacert_target_host }}"
-
     - name: "MMN cacert - Write client cert to file"
       become: "{{ _cacert_become }}"
       ansible.builtin.copy:
@@ -94,72 +124,47 @@
         dest: "{{ cacert_path_clientcert }}"
         owner: "{{ cacert_clientcert.user | default(omit) }}"
         group: "{{ cacert_clientcert.group | default(omit) }}"
-        backup: True
-      when: ( cacert_clientcert_result is changed ) or ( not stat_certificate_client.stat.exists )
-      delegate_to: "{{ _cacert_target_host }}"
-
-    - name: "MMN cacert - Stat existing PKCS12 bundle"
-      become: "{{ _cacert_become }}"
-      ansible.builtin.stat:
-        path: "{{ cacert_path_clientpkcs12 }}"
-      register: stat_pkcs12_client
+        backup: true
+      when: (cacert_clientcert_result is changed) or (not (_cacert_clientcert_exists | bool))
       delegate_to: "{{ _cacert_target_host }}"
 
     - name: "MMN cacert - Generate PKCS12 bundle for browser import"
       become: "{{ _cacert_become }}"
-      ansible.builtin.command:
-        cmd: >-
-          openssl pkcs12 -export
-          -out {{ cacert_path_clientpkcs12 }}
-          -inkey {{ cacert_path_clientkey }}
-          -in {{ cacert_path_clientcert }}
-          -name {{ cacert_clientcert.common_name | default(inventory_hostname) }}
-          -passout pass:{{ cacert_clientcert.pkcs12_passphrase | default(cacert_clientcert_pkcs12_passphrase) | default('') }}
-      when:
-        - cacert_clientcert_pkcs12 | default(true) | bool
-        - ( cacert_clientcert_result is changed ) or ( not stat_certificate_client.stat.exists ) or ( not stat_pkcs12_client.stat.exists )
-      changed_when: true
-      delegate_to: "{{ _cacert_target_host }}"
-
-    - name: "MMN cacert - Set PKCS12 permissions"
-      become: "{{ _cacert_become }}"
-      ansible.builtin.file:
+      community.crypto.openssl_pkcs12:
+        action: export
         path: "{{ cacert_path_clientpkcs12 }}"
+        friendly_name: "{{ cacert_clientcert.common_name | default(inventory_hostname) }}"
+        certificate_path: "{{ cacert_path_clientcert }}"
+        privatekey_path: "{{ cacert_path_clientkey }}"
+        privatekey_passphrase: "{{ cacert_clientcert.passphrase | default(cacert_clientcert_passphrase) | default(omit) }}"
+        passphrase: "{{ cacert_clientcert.pkcs12_passphrase | default(cacert_clientcert_pkcs12_passphrase) | default('') }}"
         owner: "{{ cacert_clientcert.user | default(omit) }}"
         group: "{{ cacert_clientcert.group | default(omit) }}"
         mode: "0600"
-      when:
-        - cacert_clientcert_pkcs12 | default(true) | bool
-        - ( cacert_clientcert_result is changed ) or ( not stat_certificate_client.stat.exists ) or ( not stat_pkcs12_client.stat.exists )
+      when: cacert_clientcert.pkcs12 | default(cacert_clientcert_pkcs12) | bool
       delegate_to: "{{ _cacert_target_host }}"
 
-- name: "MMN cacert - Remove client cert from path"
+- name: "MMN cacert - Remove client key, cert and PKCS12 bundle"
   become: "{{ _cacert_become }}"
   ansible.builtin.file:
-    path: "{{ cacert_path_clientcert }}"
+    path: "{{ _cacert_client_file }}"
     state: absent
-  when: cacert_clientcert.state | default('present') == 'absent'
+  loop:
+    - "{{ cacert_path_clientkey }}"
+    - "{{ cacert_path_clientcert }}"
+    - "{{ cacert_path_clientpkcs12 }}"
+  loop_control:
+    loop_var: "_cacert_client_file"
+  when:
+    - (_cacert_ca_state == 'absent') or (cacert_clientcert.state | default('present') == 'absent')
   delegate_to: "{{ _cacert_target_host }}"
 
-- name: "MMN cacert - Remove PKCS12 bundle from path"
-  become: "{{ _cacert_become }}"
-  ansible.builtin.file:
-    path: "{{ cacert_path_clientpkcs12 }}"
-    state: absent
-  when: cacert_clientcert.state | default('present') == 'absent'
-  delegate_to: "{{ _cacert_target_host }}"
-
-# Cross-host distribution / removal of the client PKCS12 bundle. The included
-# file branches internally on cacert_clientcert.state, so a single top-level
-# include covers both present (slurp + copy + NSS import) and absent (delete +
-# certutil -D) flows. Only fires when the item defines `additionalhosts`.
+# Cross-host distribution / removal of the client PKCS12 bundle.
 - name: "MMN cacert - Manage client PKCS12 on additional hosts"
   ansible.builtin.include_tasks: ca_instance_clientcert_additional_hosts.yml
   when: cacert_clientcert.additionalhosts is defined
 
 # Kubernetes TLS Secret deployment for client certs.
-# Fires when cacert_clientcert.k8s_namespace is defined and k8s connection
-# vars (cacert_k8s_api_url, cacert_k8s_api_token, cacert_k8s_ca_b64) are set.
 - name: "MMN cacert - Deploy client cert to k8s"
   ansible.builtin.include_tasks: ca_instance_k8s_secret.yml
   vars:
@@ -167,8 +172,8 @@
     _cacert_k8s_secret_name: "{{ cacert_ca.key }}-client-{{ cacert_clientcert.common_name | default(inventory_hostname) }}"
     _cacert_k8s_cert_path: "{{ cacert_path_clientcert }}"
     _cacert_k8s_key_path: "{{ cacert_path_clientkey }}"
-    _cacert_k8s_state: "{{ cacert_clientcert.state | default('present') }}"
+    _cacert_k8s_state: "{{ 'absent' if (_cacert_ca_state == 'absent' or cacert_clientcert.state | default('present') == 'absent') else 'present' }}"
   when:
+    - _cacert_k8s_enabled | bool
     - cacert_clientcert.k8s_namespace is defined
-    - cacert_k8s_api_url is defined
-    - cacert_k8s_api_url | length > 0
+    - cacert_clientcert.k8s_namespace | length > 0

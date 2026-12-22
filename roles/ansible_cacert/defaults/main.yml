@@ -14,7 +14,7 @@ cacert_cas: {}
 # client cert definitions (list)
 cacert_clientcerts: []
 
-# additional server certs (list) — extra certs beyond the default cert,
+# additional server certs (list) - extra certs beyond the default cert,
 # e.g. wildcards. Each entry: id, state, common_name, altnames, not_after,
 # not_before, type, bitsize, curve, passphrase, force, organization_name,
 # organizational_unit_name, country_name, state_or_province_name, locality_name,
@@ -52,6 +52,8 @@ cacert_clientcert_pkcs12_passphrase: ""
 cacert_k8s_api_url: ""
 cacert_k8s_api_token: ""
 cacert_k8s_ca_b64: ""
+# Controller-side temp file used as TLS CA bundle for kubernetes.core.k8s.
+cacert_k8s_ca_file: "/tmp/cacert_k8s_ca.pem"
 
 # k8s-only server certs: generated on the CA manager host, deployed exclusively
 # as k8s TLS Secrets. Never written to any target host filesystem.

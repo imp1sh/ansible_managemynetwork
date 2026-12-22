@@ -1,0 +1,137 @@
+---
+# Generate a server or client certificate on the CA manager host and deploy it
+# exclusively as a Kubernetes TLS Secret.
+#
+# Caller sets (per loop item cacert_k8s_cert):
+#   _cacert_k8s_cert_kind:    "server" | "client" (for task labels)
+#   _cacert_k8s_cert_slug:    temp filename slug
+#   _cacert_k8s_cert_secret_name: target Secret name
+#   _cacert_k8s_include_san:  whether to add subjectAltName from common_name/altnames
+#   _cacert_k8s_*:            inherited defaults for not_after, not_before, type,
+#                             bitsize, curve, passphrase, force, subject fields
+
+- name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Normalize cert spec"
+  ansible.builtin.set_fact:
+    _cacert_k8s_spec:
+      id: "{{ _cacert_k8s_cert_slug }}"
+      state: "{{ cacert_k8s_cert.state | default('present') }}"
+      k8s_namespace: "{{ cacert_k8s_cert.k8s_namespace }}"
+      common_name: "{{ cacert_k8s_cert.common_name }}"
+      altnames: "{{ cacert_k8s_cert.altnames | default([]) }}"
+      not_after: "{{ cacert_k8s_cert.not_after | default(_cacert_k8s_not_after) }}"
+      not_before: "{{ cacert_k8s_cert.not_before | default(_cacert_k8s_not_before) }}"
+      type: "{{ cacert_k8s_cert.type | default(_cacert_k8s_type) }}"
+      bitsize: "{{ cacert_k8s_cert.bitsize | default(_cacert_k8s_bitsize) }}"
+      curve: "{{ cacert_k8s_cert.curve | default(_cacert_k8s_curve) }}"
+      passphrase: "{{ cacert_k8s_cert.passphrase | default(_cacert_k8s_passphrase) }}"
+      force: "{{ cacert_k8s_cert.force | default(_cacert_k8s_force) }}"
+      organization_name: "{{ cacert_k8s_cert.organization_name | default(_cacert_k8s_organization_name | default(omit)) }}"
+      organizational_unit_name: "{{ cacert_k8s_cert.organizational_unit_name | default(_cacert_k8s_organizational_unit_name | default(omit)) }}"
+      country_name: "{{ cacert_k8s_cert.country_name | default(_cacert_k8s_country_name | default(omit)) }}"
+      state_or_province_name: "{{ cacert_k8s_cert.state_or_province_name | default(_cacert_k8s_state_or_province_name | default(omit)) }}"
+      locality_name: "{{ cacert_k8s_cert.locality_name | default(_cacert_k8s_locality_name | default(omit)) }}"
+      email_address: "{{ cacert_k8s_cert.email_address | default(_cacert_k8s_email_address | default(omit)) }}"
+    _cacert_k8s_key_path: "/tmp/{{ cacert_ca.key }}_{{ _cacert_k8s_cert_slug }}_privatekey.pem"
+    _cacert_k8s_effective_state: "{{ 'absent' if (_cacert_ca_state == 'absent' or (cacert_k8s_cert.state | default('present')) == 'absent') else 'present' }}"
+
+- name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Manage temp key and certificate"
+  block:
+    - name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Create private key on CA manager host"
+      delegate_to: "{{ cacert_ca_manager_host }}"
+      community.crypto.openssl_privatekey:
+        path: "{{ _cacert_k8s_key_path }}"
+        passphrase: "{{ _cacert_k8s_spec.passphrase | default(omit) }}"
+        size: "{{ _cacert_k8s_spec.bitsize | default(4096) }}"
+        type: "{{ _cacert_k8s_spec.type | default('RSA') }}"
+        curve: "{{ _cacert_k8s_spec.curve | default(omit) }}"
+        mode: "0600"
+        return_content: true
+      register: _cacert_k8s_key
+      no_log: true
+      when:
+        - _cacert_k8s_effective_state == 'present'
+
+    - name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Manage CSR"
+      delegate_to: "{{ cacert_ca_manager_host }}"
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ _cacert_k8s_key_path }}"
+        privatekey_passphrase: "{{ _cacert_k8s_spec.passphrase | default(omit) }}"
+        common_name: "{{ _cacert_k8s_spec.common_name }}"
+        organization_name: "{{ _cacert_k8s_spec.organization_name | default(omit) }}"
+        organizational_unit_name: "{{ _cacert_k8s_spec.organizational_unit_name | default(omit) }}"
+        state_or_province_name: "{{ _cacert_k8s_spec.state_or_province_name | default(omit) }}"
+        locality_name: "{{ _cacert_k8s_spec.locality_name | default(omit) }}"
+        country_name: "{{ _cacert_k8s_spec.country_name | default(omit) }}"
+        email_address: "{{ _cacert_k8s_spec.email_address | default(omit) }}"
+        subject_alt_name: >-
+          {{
+            (
+              ['DNS:' ~ (_cacert_k8s_spec.common_name)]
+              +
+              (
+                _cacert_k8s_spec.altnames | default([])
+                | map(attribute='prefix')
+                | zip(_cacert_k8s_spec.altnames | default([]) | map(attribute='name'))
+                | map('join', ':')
+                | list
+              )
+            )
+            if _cacert_k8s_include_san
+            else omit
+          }}
+      register: _cacert_k8s_csr
+      changed_when: false
+      when:
+        - _cacert_k8s_effective_state == 'present'
+
+    - name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Normalize validity timespecs (y->w)"
+      ansible.builtin.set_fact:
+        _cacert_k8s_na: >-
+          {%- set t = _cacert_k8s_spec.not_after -%}
+          {%- if t[-1] == 'y' -%}{{ t[0] }}{{ (t[1:-1] | int) * 52 }}w{%- else -%}{{ t }}{%- endif -%}
+        _cacert_k8s_nb: >-
+          {%- set t = _cacert_k8s_spec.not_before -%}
+          {%- if t[-1] == 'y' -%}{{ t[0] }}{{ (t[1:-1] | int) * 52 }}w{%- else -%}{{ t }}{%- endif -%}
+      when:
+        - _cacert_k8s_effective_state == 'present'
+
+    - name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Sign certificate with CA"
+      become: true
+      delegate_to: "{{ cacert_ca_manager_host }}"
+      community.crypto.x509_certificate_pipe:
+        csr_content: "{{ _cacert_k8s_csr.csr }}"
+        force: "{{ _cacert_k8s_spec.force | default(false) | bool }}"
+        provider: ownca
+        ownca_path: "{{ cacert_path_cacert }}"
+        ownca_privatekey_path: "{{ cacert_path_cakey }}"
+        ownca_privatekey_passphrase: "{{ cacert_ca.value.key.passphrase | default(omit) }}"
+        ownca_not_after: "{{ _cacert_k8s_na }}"
+        ownca_not_before: "{{ _cacert_k8s_nb }}"
+      register: _cacert_k8s_cert
+      when:
+        - _cacert_k8s_effective_state == 'present'
+
+    - name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Deploy TLS Secret"
+      ansible.builtin.include_tasks: ca_instance_k8s_secret.yml
+      vars:
+        _cacert_k8s_namespace: "{{ _cacert_k8s_spec.k8s_namespace }}"
+        _cacert_k8s_secret_name: "{{ _cacert_k8s_cert_secret_name }}"
+        _cacert_k8s_state: "{{ _cacert_k8s_effective_state }}"
+        _cacert_k8s_cert_content_b64: >-
+          {{
+            (_cacert_k8s_cert.certificate | b64encode)
+            if _cacert_k8s_effective_state == 'present'
+            else ''
+          }}
+        _cacert_k8s_key_content_b64: >-
+          {{
+            (_cacert_k8s_key.privatekey | b64encode)
+            if _cacert_k8s_effective_state == 'present'
+            else ''
+          }}
+  always:
+    - name: "MMN cacert - k8s-only {{ _cacert_k8s_cert_kind }} cert - Clean up temp key on CA manager host"
+      ansible.builtin.file:
+        path: "{{ _cacert_k8s_key_path }}"
+        state: absent
+      delegate_to: "{{ cacert_ca_manager_host }}"

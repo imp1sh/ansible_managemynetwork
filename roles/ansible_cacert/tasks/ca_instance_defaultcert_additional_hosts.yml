@@ -1,15 +1,21 @@
 ---
 - name: "MMN cacert - Default cert additional hosts block"
   when:
-    - cacert_ca.value.state | default('present') == 'present'
-    - cacert_defaultcert_state | default('present') == 'present'
+    - _cacert_ca_state == 'present'
+    - cacert_defaultcert_state == 'present'
     - cacert_defaultcert_additionalhosts is defined
   block:
     - name: "MMN cacert - Read existing default certificate"
-      become: True
+      become: true
       ansible.builtin.slurp:
         src: "{{ cacert_path_defaultcert }}"
       register: cacert_defaultcert_existing
+
+    - name: "MMN cacert - Read existing default key"
+      become: true
+      ansible.builtin.slurp:
+        src: "{{ cacert_path_defaultkey }}"
+      register: cacert_defaultkey_existing
 
     - name: "MMN cacert - Iterate over default cert additional hosts"
       ansible.builtin.include_tasks: ca_instance_defaultcert_additional_hosts_instance.yml
@@ -20,7 +26,7 @@
 
 - name: "MMN cacert - Remove default cert from additional hosts"
   delegate_to: "{{ cacert_defaultcert_additionalhost.targethost }}"
-  become: True
+  become: true
   ansible.builtin.file:
     path: "{{ cacert_defaultcert_additionalhost.targethostpath }}/{{ cacert_filename_defaultcert }}"
     state: absent
@@ -29,4 +35,17 @@
     loop_var: "cacert_defaultcert_additionalhost"
   when:
     - cacert_defaultcert_additionalhosts is defined
-    - (cacert_defaultcert_additionalhost.state | default('present') == 'absent') or (cacert_ca.value.state | default('present') == 'absent') or (cacert_defaultcert_state | default('present') == 'absent')
+    - (cacert_defaultcert_additionalhost.state | default('present') == 'absent') or (_cacert_ca_state == 'absent') or (cacert_defaultcert_state == 'absent')
+
+- name: "MMN cacert - Remove default key from additional hosts"
+  delegate_to: "{{ cacert_defaultcert_additionalhost.targethost }}"
+  become: true
+  ansible.builtin.file:
+    path: "{{ cacert_defaultcert_additionalhost.targethostpath }}/{{ cacert_filename_defaultkey }}"
+    state: absent
+  loop: "{{ cacert_defaultcert_additionalhosts | default([]) }}"
+  loop_control:
+    loop_var: "cacert_defaultcert_additionalhost"
+  when:
+    - cacert_defaultcert_additionalhosts is defined
+    - (cacert_defaultcert_additionalhost.state | default('present') == 'absent') or (_cacert_ca_state == 'absent') or (cacert_defaultcert_state == 'absent')

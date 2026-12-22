@@ -1,0 +1,23 @@
+---
+# Import the current CA certificate into every discovered Firefox/LibreWolf NSS
+# profile database. ImportEnterpriseRoots on Linux reads from the OS trust
+# store, but in practice misses some CAs (notably ECC alternates), so a direct
+# NSS import guarantees the CA is trusted regardless.
+- name: "MMN cacert - Import CA into browser NSS databases"
+  ansible.builtin.command:
+    argv:
+      - certutil
+      - -A
+      - -d
+      - "sql:{{ _cacert_browser_nss_dir }}"
+      - -n
+      - "{{ _cacert_ca_common_name }}"
+      - -t
+      - "CT,C,C"
+      - -i
+      - "{{ cacert_path_cacert_targethost }}"
+  loop: "{{ _cacert_browser_nss_dirs | default([]) }}"
+  loop_control:
+    loop_var: "_cacert_browser_nss_dir"
+  changed_when: false
+  failed_when: false

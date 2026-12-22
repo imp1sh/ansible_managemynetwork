@@ -1,39 +1,47 @@
 ---
-# CA CERT TASKS
-# Migration: rename legacy .pem CA cert to OS-native suffix if it exists
+# CA CERT - CA MANAGER HOST
 - name: "MMN cacert - Check for legacy .pem CA cert"
   delegate_to: "{{ cacert_ca_manager_host }}"
   ansible.builtin.stat:
-    path: "{{ cacert_openssl_path_certificate_ca }}/{{ cacert_ca.key }}_ca_{{ cacert_tag_certificate }}.pem"
+    path: "{{ _cacert_ca_path_certificate_ca }}/{{ cacert_ca.key }}_ca_{{ cacert_tag_certificate }}.pem"
   register: stat_certificate_ca_legacy
-  run_once: True
+  run_once: true
 
 - name: "MMN cacert - Migrate legacy .pem CA cert to OS-native suffix"
   delegate_to: "{{ cacert_ca_manager_host }}"
   become: true
   ansible.builtin.command:
-    cmd: "mv {{ cacert_openssl_path_certificate_ca }}/{{ cacert_ca.key }}_ca_{{ cacert_tag_certificate }}.pem {{ cacert_path_cacert }}"
+    cmd: "mv {{ _cacert_ca_path_certificate_ca }}/{{ cacert_ca.key }}_ca_{{ cacert_tag_certificate }}.pem {{ cacert_path_cacert }}"
   when:
     - stat_certificate_ca_legacy.stat.exists
-    - cacert_openssl_suffix_certificate_ca | default('pem') != 'pem'
-  run_once: True
+    - _cacert_ca_suffix_certificate_ca != 'pem'
+  run_once: true
   changed_when: true
 
-- name: "MMN cacert - Check if CA cert exists"
-  delegate_to: "{{ cacert_ca_manager_host }}"
-  ansible.builtin.stat:
-    path: "{{ cacert_path_cacert }}"
-  register: stat_certificate_ca
-  run_once: True
-
-# EXISTING CA NEEDS TO BE READ IN ORDER FOR THE CERT TASK TO BE IDEMPOTENT
 - name: "MMN cacert - Read existing CA certificate"
   delegate_to: "{{ cacert_ca_manager_host }}"
   ansible.builtin.slurp:
     src: "{{ cacert_path_cacert }}"
-  when: stat_certificate_ca.stat.exists
-  run_once: true
   register: cacert_ca_cert_existing
+  failed_when: false
+  run_once: true
+
+- name: "MMN cacert - Validate existing CA certificate is PEM"
+  ansible.builtin.set_fact:
+    _cacert_ca_exists: "{{ cacert_ca_cert_existing.content is defined }}"
+    _cacert_ca_existing_pem: >-
+      {{
+        (
+          (cacert_ca_cert_existing.content | default('') | b64decode)
+          if (
+            (cacert_ca_cert_existing.content is defined)
+            and (((cacert_ca_cert_existing.content | default('') | b64decode) is match('^-----BEGIN CERTIFICATE-----')))
+            and (((cacert_ca_cert_existing.content | default('') | b64decode) is search('^[\x09\x0a\x0d\x20-\x7e]+$')))
+          )
+          else ''
+        )
+      }}
+  run_once: true
 
 - name: "MMN cacert - Remove ca cert"
   delegate_to: "{{ cacert_ca_manager_host }}"
@@ -42,16 +50,15 @@
     path: "{{ cacert_path_cacert }}"
     state: absent
   when:
-    - stat_certificate_ca.stat.exists
-    - cacert_ca.value.state | default('present') == 'absent'
-  run_once: True
+    - _cacert_ca_exists | bool
+    - _cacert_ca_state == 'absent'
+  run_once: true
 
 - name: "MMN cacert - Block to sign CA cert"
-  when:
-    - cacert_ca.value.state | default('present') == 'present'
+  when: _cacert_ca_state == 'present'
   block:
     - name: "MMN cacert - Create CSR for CA cert"
-      become: True
+      become: true
       delegate_to: "{{ cacert_ca_manager_host }}"
       community.crypto.openssl_csr_pipe:
         privatekey_path: "{{ cacert_path_cakey }}"
@@ -63,7 +70,7 @@
         locality_name: "{{ cacert_ca.value.locality_name | default(omit) }}"
         country_name: "{{ cacert_ca.value.country_name | default(omit) }}"
         email_address: "{{ cacert_ca.value.email_address | default(omit) }}"
-        basic_constraints_critical: True
+        basic_constraints_critical: true
         key_usage_critical: true
         key_usage:
           - keyCertSign
@@ -72,7 +79,7 @@
           - 'CA:TRUE'
       register: cacert_ca_csr
       changed_when: false
-      run_once: True
+      run_once: true
 
     - name: "MMN cacert - Normalize CA cert validity timespecs (y->w)"
       ansible.builtin.set_fact:
@@ -82,28 +89,35 @@
         _cacert_ca_nb: >-
           {%- set t = cacert_ca.value.not_before | default('-1d') -%}
           {%- if t[-1] == 'y' -%}{{ t[0] }}{{ (t[1:-1] | int) * 52 }}w{%- else -%}{{ t }}{%- endif -%}
+      run_once: true
 
-    # IF CERT EXISTS IT IS ONLY BEING RECRETAED IF IT'S DIFFERENT
+    # IF CERT EXISTS IT IS ONLY BEING RECREATED IF IT'S DIFFERENT
     - name: "MMN cacert - Create CA cert"
-      become: True
+      become: true
       delegate_to: "{{ cacert_ca_manager_host }}"
       community.crypto.x509_certificate_pipe:
-        content: "{{ (cacert_ca_cert_existing.content | b64decode) if stat_certificate_ca.stat.exists else omit }}"
+        content: >-
+          {{
+            _cacert_ca_existing_pem
+            if (_cacert_ca_existing_pem | length > 0)
+            else omit
+          }}
         csr_content: "{{ cacert_ca_csr.csr }}"
         selfsigned_not_after: "{{ _cacert_ca_na }}"
         selfsigned_not_before: "{{ _cacert_ca_nb }}"
         privatekey_passphrase: "{{ cacert_ca.value.key.passphrase | default(omit) }}"
         privatekey_path: "{{ cacert_path_cakey }}"
         provider: "selfsigned"
-      run_once: True
+      run_once: true
       register: cacert_ca_cert
 
     - name: "MMN cacert - Write CA cert to file"
       delegate_to: "{{ cacert_ca_manager_host }}"
-      become: True
+      become: true
       ansible.builtin.copy:
         dest: "{{ cacert_path_cacert }}"
         content: "{{ cacert_ca_cert.certificate }}"
         backup: "{{ cacert_ca.value.cert.backup | default(omit) }}"
       when:
         - cacert_ca_cert is changed
+      run_once: true
