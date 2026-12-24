@@ -82,3 +82,12 @@ certExtraSANs:
   - {{ node.name }}.{{ talos_cluster.value.node_domain }}
 {% endfor %}
 {% endif %}
+{% if talos_cluster.value.sysctls is defined and talos_cluster.value.sysctls %}
+---
+# Kernel sysctls on every node of the cluster (e.g. kernel.kexec_load_disabled).
+machine:
+  sysctls:
+{% for key, value in talos_cluster.value.sysctls.items() %}
+    {{ key }}: {{ value | string | to_json }}
+{% endfor %}
+{% endif %}

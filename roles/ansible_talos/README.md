@@ -43,6 +43,7 @@ Each key under `talos_clusters` defines one cluster:
 | `vip` | yes | Virtual IP for control plane HA |
 | `vip6` | no | Additional IPv6 virtual IP (dual-stack API endpoint). Rendered as a second `Layer2VIPConfig` on the same `vip_interface`; Talos runs a separate election per VIP, so it may be held by a different node than `vip`. |
 | `vip_interface` | yes | Interface for VIP (e.g. `ens3`) |
+| `sysctls` | no | Dict of kernel sysctls for every node (`machine.sysctls`), values are written as strings. Example: `kernel.kexec_load_disabled: "1"` makes every reboot (also `talosctl upgrade`) a full firmware reboot instead of kexec; GPUs such as AMD Navi fail to initialise after a kexec reboot. |
 | `node_domain` | no | DNS domain of the nodes (e.g. `libcom.local`). Adds `<name>.<node_domain>` to each node's Talos API certificate (`machine.certSANs`) and the control-plane FQDNs to the Kubernetes API certificate (`KubeAPIServerConfig.certExtraSANs`). `api_fqdn`, `vip` and `vip6` are always added to the Talos API certificate of every control-plane node. |
 | `allowSchedulingOnControlPlanes` | no | Allow workload scheduling on CP nodes |
 | `custom_cni` | no | Set to `cilium` for Cilium inline manifest |
