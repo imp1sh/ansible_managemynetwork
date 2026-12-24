@@ -58,6 +58,13 @@
       kind: Layer2VIPConfig
       name: {{ talos_cluster.value.vip }}
       link: {{ clusternode.vip_interface | default(talos_cluster.value.vip_interface) }}
+      {% if talos_cluster.value.vip6 is defined %}
+      ---
+      apiVersion: v1alpha1
+      kind: Layer2VIPConfig
+      name: {{ talos_cluster.value.vip6 }}
+      link: {{ clusternode.vip_interface | default(talos_cluster.value.vip_interface) }}
+      {% endif %}
   loop: "{{ talos_cluster_hosts_cp }}"
   loop_control:
     loop_var: clusternode
@@ -87,6 +94,14 @@
     timeout: 120
   when:
     - talos_cluster.value.vip is defined
+
+- name: MMN Talos - Wait for IPv6 VIP to become reachable
+  ansible.builtin.wait_for:
+    host: "{{ talos_cluster.value.vip6 }}"
+    port: 6443
+    timeout: 120
+  when:
+    - talos_cluster.value.vip6 is defined
 
 - name: MMN Talos - Re-fetch kubeconfig with VIP endpoint
   ansible.builtin.command: >-

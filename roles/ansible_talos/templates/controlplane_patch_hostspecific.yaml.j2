@@ -60,3 +60,10 @@ kind: Layer2VIPConfig
 name: {{ talos_cluster.value.vip }}
 link: {{ clusternode.vip_interface | default(talos_cluster.value.vip_interface) }}
 {% endif %}
+{% if talos_cluster.value.vip6 is defined %}
+---
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: {{ talos_cluster.value.vip6 }}
+link: {{ clusternode.vip_interface | default(talos_cluster.value.vip_interface) }}
+{% endif %}

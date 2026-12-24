@@ -41,6 +41,7 @@ Each key under `talos_clusters` defines one cluster:
 |----------|----------|-------------|
 | `api_fqdn` | yes | API server endpoint (VIP or FQDN) |
 | `vip` | yes | Virtual IP for control plane HA |
+| `vip6` | no | Additional IPv6 virtual IP (dual-stack API endpoint). Rendered as a second `Layer2VIPConfig` on the same `vip_interface`; Talos runs a separate election per VIP, so it may be held by a different node than `vip`. |
 | `vip_interface` | yes | Interface for VIP (e.g. `ens3`) |
 | `allowSchedulingOnControlPlanes` | no | Allow workload scheduling on CP nodes |
 | `custom_cni` | no | Set to `cilium` for Cilium inline manifest |
