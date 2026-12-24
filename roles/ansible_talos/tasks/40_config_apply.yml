@@ -105,19 +105,30 @@
 
 # ── PHASE 2: deploy remaining CP nodes (join etcd) ──
 
-- name: MMN Talos - Deploy remaining controlplane nodes
+# Nodes in maintenance mode get their first config (insecure).
+- name: MMN Talos - Deploy remaining controlplane nodes (maintenance mode)
   ansible.builtin.command:
     cmd: >-
       talosctl
-      {{ '--talosconfig ' ~ talosctl_config_path if (talos_cp_bootstrapped[clusternode.name] | default(false)) else '' }}
-      apply-config
-      {{ '' if (talos_cp_bootstrapped[clusternode.name] | default(false)) else '--insecure' }}
+      apply-config --insecure
       --nodes {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
       --endpoints {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
       --file {{ talos_config_path }}/controlplane_{{ clusternode.name }}.yaml
   loop: "{{ talos_cluster_hosts_cp[1:] if (_talos_needs_bootstrap | bool) else talos_cluster_hosts_cp }}"
   loop_control:
     loop_var: clusternode
+    label: "{{ clusternode.name }}"
+  when: not (talos_cp_bootstrapped[clusternode.name] | default(false))
+
+# Running nodes: one after the other, each waits until its kube-apiserver serves again,
+# so the API (and its VIP) stays available (41_controlplane_apply_node.yml).
+- name: MMN Talos - Update running controlplane nodes one at a time
+  ansible.builtin.include_tasks: 41_controlplane_apply_node.yml
+  loop: "{{ talos_cluster_hosts_cp[1:] if (_talos_needs_bootstrap | bool) else talos_cluster_hosts_cp }}"
+  loop_control:
+    loop_var: clusternode
+    label: "{{ clusternode.name }}"
+  when: talos_cp_bootstrapped[clusternode.name] | default(false)
 
 - name: MMN Talos - Wait for newly deployed controlplane nodes
   ansible.builtin.command: >-

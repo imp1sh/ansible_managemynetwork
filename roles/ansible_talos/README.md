@@ -214,6 +214,24 @@ talos_clusters:
 Without a per-node override, the cluster-wide `vip_interface` is used, which is
 only safe when every node has an interface with that name.
 
+## Config changes on a running cluster
+
+Nodes in maintenance mode get their config with `apply-config --insecure`.
+Running control-plane nodes are updated one at a time
+(`tasks/41_controlplane_apply_node.yml`):
+
+1. `apply-config --dry-run`; a node without a diff is skipped (about 1 s per node).
+2. Apply the config.
+3. If the kube-apiserver static pod changed (its version moves within about 10 s),
+   wait for the new container, then until the node's `/readyz` answers `ok`
+   (anonymous access, Kubernetes default) before the next node is touched.
+
+So a change that restarts kube-apiserver (certificate SANs, API server flags)
+costs about 30-45 s per node, but the API and its VIP stay available. Applying all
+nodes at once restarted every kube-apiserver together, and the following
+`kubectl` task failed against the VIP. Before the `kubectl` tasks of the export
+step the role also waits for `https://<api_fqdn>:6443/readyz`.
+
 ## Upgrading Talos
 
 ### What the role does vs. what stays manual

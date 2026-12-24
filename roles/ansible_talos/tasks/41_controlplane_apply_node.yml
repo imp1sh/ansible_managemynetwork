@@ -1,0 +1,125 @@
+---
+# Apply the config to ONE already bootstrapped control-plane node and wait until its
+# kube-apiserver serves again before the caller moves on to the next node.
+# Applying to all nodes at once restarts every kube-apiserver at the same time when the
+# change touches them (e.g. certificate SANs): the API and the VIP were down for about
+# 45 s and the next kubectl task failed (2026-12-24).
+#
+# Cost: a dry-run per node (about 1 s). Only a node with a config diff is applied; only
+# a node whose kube-apiserver pod changed waits for its restart (30-45 s).
+# The kube-apiserver static pod has no readiness probe, so readiness is checked on the
+# node's /readyz (anonymous access, Kubernetes default) instead of the pod's Ready.
+
+- name: MMN Talos - Dry-run config on {{ clusternode.name }}
+  ansible.builtin.command: >-
+    talosctl --talosconfig {{ talosctl_config_path }}
+    apply-config --dry-run
+    --nodes {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+    --endpoints {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+    --file {{ talos_config_path }}/controlplane_{{ clusternode.name }}.yaml
+  register: _talos_cp_dryrun
+  changed_when: false
+
+# talosctl prints the dry-run summary and diff to stderr, not stdout.
+- name: MMN Talos - Determine whether {{ clusternode.name }} needs the config
+  ansible.builtin.set_fact:
+    _talos_cp_needs_apply: "{{ 'No changes.' not in (_talos_cp_dryrun.stdout ~ _talos_cp_dryrun.stderr) }}"
+
+- name: MMN Talos - Record kube-apiserver state on {{ clusternode.name }}
+  when: _talos_cp_needs_apply | bool
+  block:
+    - name: MMN Talos - Read kube-apiserver static pod version on {{ clusternode.name }}
+      ansible.builtin.command: >-
+        talosctl --talosconfig {{ talosctl_config_path }}
+        --nodes {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        --endpoints {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        get staticpods kube-apiserver -o json
+      register: _talos_cp_pod_before
+      # missing for a few seconds after a kubelet restart (e.g. when the node IPs change)
+      retries: 12
+      delay: 5
+      until: _talos_cp_pod_before.rc == 0
+      changed_when: false
+
+    - name: MMN Talos - Read kube-apiserver container start on {{ clusternode.name }}
+      ansible.builtin.command: >-
+        talosctl --talosconfig {{ talosctl_config_path }}
+        --nodes {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        --endpoints {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        get staticpodstatus kube-system/kube-apiserver-{{ clusternode.name }} -o json
+      register: _talos_cp_status_before
+      # missing for a few seconds after a kubelet restart (e.g. when the node IPs change)
+      retries: 12
+      delay: 5
+      until: _talos_cp_status_before.rc == 0
+      changed_when: false
+
+- name: MMN Talos - Apply config to {{ clusternode.name }}
+  ansible.builtin.command: >-
+    talosctl --talosconfig {{ talosctl_config_path }}
+    apply-config
+    --nodes {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+    --endpoints {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+    --file {{ talos_config_path }}/controlplane_{{ clusternode.name }}.yaml
+  when: _talos_cp_needs_apply | bool
+  changed_when: true
+
+- name: MMN Talos - Wait for {{ clusternode.name }} to finish the change
+  when: _talos_cp_needs_apply | bool
+  block:
+    # Talos renders the new static pod within a second or two of apply-config. When the
+    # version has not moved after about 10 s, the change does not touch kube-apiserver.
+    - name: MMN Talos - Check whether kube-apiserver changes on {{ clusternode.name }}
+      ansible.builtin.command: >-
+        talosctl --talosconfig {{ talosctl_config_path }}
+        --nodes {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        --endpoints {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        get staticpods kube-apiserver -o json
+      register: _talos_cp_pod_after
+      retries: 5
+      delay: 2
+      until: >-
+        _talos_cp_pod_after.rc == 0 and
+        (_talos_cp_pod_after.stdout | from_json).metadata.version
+        != (_talos_cp_pod_before.stdout | from_json).metadata.version
+      failed_when: false
+      changed_when: false
+
+    # When talosctl did not answer (rc != 0) the change counts as "no restart"; the
+    # /readyz wait below still holds the run until the node serves.
+    - name: MMN Talos - Note whether kube-apiserver restarts on {{ clusternode.name }}
+      ansible.builtin.set_fact:
+        _talos_cp_apiserver_restarts: >-
+          {{ (_talos_cp_pod_after.rc | default(1)) == 0 and
+             (_talos_cp_pod_after.stdout | from_json).metadata.version
+             != (_talos_cp_pod_before.stdout | from_json).metadata.version }}
+        _talos_cp_started_before: >-
+          {{ ((((_talos_cp_status_before.stdout | from_json).spec.containerStatuses
+             | default([{}]))[0].state | default({})).running | default({})).startedAt | default('') }}
+
+    - name: MMN Talos - Wait for the new kube-apiserver container on {{ clusternode.name }}
+      ansible.builtin.command: >-
+        talosctl --talosconfig {{ talosctl_config_path }}
+        --nodes {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        --endpoints {{ clusternode.ip4[0] | ansible.utils.ipaddr('address') }}
+        get staticpodstatus kube-system/kube-apiserver-{{ clusternode.name }} -o json
+      register: _talos_cp_status_after
+      retries: 60
+      delay: 5
+      until: >-
+        _talos_cp_status_after.rc == 0 and
+        ((((_talos_cp_status_after.stdout | from_json).spec.containerStatuses
+        | default([{}]))[0].state | default({})).running | default({})).startedAt | default('')
+        not in ['', _talos_cp_started_before]
+      changed_when: false
+      when: _talos_cp_apiserver_restarts | bool
+
+    - name: MMN Talos - Wait for kube-apiserver on {{ clusternode.name }} to serve
+      ansible.builtin.uri:
+        url: "https://{{ clusternode.ip4[0] | ansible.utils.ipaddr('address') | ansible.utils.ipwrap }}:6443/readyz"
+        validate_certs: false
+        return_content: true
+      register: _talos_cp_readyz
+      retries: 60
+      delay: 5
+      until: _talos_cp_readyz.status == 200 and _talos_cp_readyz.content == 'ok'

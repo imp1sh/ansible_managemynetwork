@@ -15,6 +15,19 @@
   ansible.builtin.set_fact:
     talos_kubeconfig_path: "{{ talos_config_path }}/kubeconfig"
 
+# The kubectl tasks below go through api_fqdn (the VIP); make sure it serves first.
+- name: MMN Talos - Wait for the Kubernetes API on {{ talos_cluster.value.api_fqdn }}
+  ansible.builtin.uri:
+    url: "https://{{ talos_cluster.value.api_fqdn }}:6443/readyz"
+    validate_certs: false
+    return_content: true
+  register: _talos_api_readyz
+  retries: 60
+  delay: 5
+  until: _talos_api_readyz.status == 200 and _talos_api_readyz.content == 'ok'
+  when:
+    - talos_cp_bootstrapped[talos_cluster.value.hosts_controlplane[0].name] | default(false)
+
 - name: MMN Talos - Apply Cilium inline manifest on bootstrapped cluster
   ansible.builtin.command: >-
     kubectl apply -f {{ talos_patches_path }}/cilium-manifest.cache.yaml
