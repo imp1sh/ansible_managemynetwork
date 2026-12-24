@@ -78,6 +78,11 @@ config redirect
 {% if value['reflection_src'] is defined %}
 	option reflection_src "{{ value['reflection_src'] }}"
 {% endif %}
+{% if value['reflection_zone'] is defined %}
+{% for reflection_zone in value['reflection_zone'] %}
+	list reflection_zone "{{ reflection_zone }}"
+{% endfor %}
+{% endif %}
 {% if value['limit'] is defined %}
 	option limit "{{ value['limit'] }}"
 {% endif %}
