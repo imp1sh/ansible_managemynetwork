@@ -10,3 +10,10 @@ kind: KubeletConfig
 config:
 {{ clusternode.kubelet_config | to_nice_yaml(indent=2) | indent(2, true) }}
 {%- endif %}
+{% if talos_cluster.value.node_domain is defined %}
+---
+# Talos API (apid) certificate: the node's FQDN (Talos adds only the short hostname).
+machine:
+  certSANs:
+    - {{ clusternode.name }}.{{ talos_cluster.value.node_domain }}
+{% endif %}

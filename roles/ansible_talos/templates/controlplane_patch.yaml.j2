@@ -58,3 +58,27 @@ kind: Layer2VIPConfig
 name: {{ talos_cluster.value.vip6 }}
 link: {{ talos_cluster.value.vip_interface }}
 {% endif %}
+---
+# Talos API (apid) certificate: Talos only adds the hostname and the node's current
+# addresses by itself, so the API name and the VIPs (valid on every node, not only on
+# the current VIP holder) are listed here.
+machine:
+  certSANs:
+    - {{ talos_cluster.value.api_fqdn }}
+{% if talos_cluster.value.vip is defined %}
+    - {{ talos_cluster.value.vip }}
+{% endif %}
+{% if talos_cluster.value.vip6 is defined %}
+    - {{ talos_cluster.value.vip6 }}
+{% endif %}
+{% if talos_cluster.value.node_domain is defined %}
+---
+# Kubernetes API certificate: the control-plane FQDNs (the endpoint api_fqdn, the node
+# addresses and the short hostname are added by Talos).
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+certExtraSANs:
+{% for node in talos_cluster.value.hosts_controlplane %}
+  - {{ node.name }}.{{ talos_cluster.value.node_domain }}
+{% endfor %}
+{% endif %}
