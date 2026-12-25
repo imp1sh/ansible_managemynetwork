@@ -1,0 +1,39 @@
+---
+- name: "MMN systemd_networkd - Validate platform"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['service_mgr'] | default('systemd') == 'systemd'
+    fail_msg: "This role needs systemd, but {{ inventory_hostname }} uses {{ ansible_facts['service_mgr'] | default('something else') }}."
+    quiet: true
+
+# Loops over names only: Ansible prints the loop item of a failed task, which
+# would put WireGuard private keys into the log.
+- name: "MMN systemd_networkd - Validate structure of link, netdev and network"
+  ansible.builtin.assert:
+    that:
+      - _value is sequence and _value is not string and _value is not mapping
+      - _value | reject('mapping') | list | length == 0
+      - _sections | select('string') | list | length == 0
+      - _sections | select('mapping') | list | length == 0
+      - _sections | reject('sequence') | list | length == 0
+      - _sections | flatten(levels=1) | reject('mapping') | list | length == 0
+    fail_msg: >-
+      '{{ config }}' is invalid. It has to be a list of sections and every section a list of options,
+      e.g. [{Match: [{Name: eth0}]}, {Network: [{DHCP: "yes"}]}].
+    quiet: true
+  vars:
+    _value: "{{ lookup('ansible.builtin.vars', 'systemd_networkd_' ~ (config | regex_replace('/.*$', '')))[config | regex_replace('^[a-z]+/', '')] }}"
+    _sections: "{{ _value | map('dict2items') | flatten(levels=1) | map(attribute='value') | list }}"
+  loop: >-
+    {{ (systemd_networkd_link.keys() | map('regex_replace', '^', 'link/') | list)
+    + (systemd_networkd_netdev.keys() | map('regex_replace', '^', 'netdev/') | list)
+    + (systemd_networkd_network.keys() | map('regex_replace', '^', 'network/') | list) }}
+  loop_control:
+    loop_var: config
+
+- name: "MMN systemd_networkd - Validate WireGuard watch interval"
+  ansible.builtin.assert:
+    that:
+      - systemd_networkd_wireguard_watch_interval | string is match('[1-9][0-9]*\s*[a-z]*$')
+    fail_msg: "systemd_networkd_wireguard_watch_interval has to be a number of seconds."
+    quiet: true

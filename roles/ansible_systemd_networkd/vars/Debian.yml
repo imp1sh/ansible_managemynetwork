@@ -1,0 +1,7 @@
+---
+# systemd-networkd is part of the systemd package
+_systemd_networkd_packages: []
+# Separate package since Debian 12
+_systemd_networkd_packages_resolved: "{{ ['systemd-resolved'] if ansible_facts['distribution_major_version'] | int >= 12 else [] }}"
+_systemd_networkd_packages_wireguard:
+  - "wireguard-tools"

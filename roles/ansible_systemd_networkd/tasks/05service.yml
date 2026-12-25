@@ -1,0 +1,8 @@
+---
+- name: "MMN systemd_networkd - Enable and start systemd-networkd"
+  ansible.builtin.service:
+    name: systemd-networkd
+    enabled: true
+    state: started
+  # In check mode a missing package has not been installed, so there is no service
+  when: not (ansible_check_mode and 'systemd-networkd' in packages_installrole)

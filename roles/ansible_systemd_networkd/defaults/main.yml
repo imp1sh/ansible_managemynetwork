@@ -4,6 +4,12 @@ systemd_networkd_link: {}
 systemd_networkd_netdev: {}
 systemd_networkd_network: {}
 
+# Remove every file in /etc/systemd/network that is not defined above
+systemd_networkd_cleanup: true
+# Remove the ifupdown configuration and stop networking.service. Only happens
+# when systemd_networkd_network is not empty.
+systemd_networkd_disable_ifupdown: true
+
 systemd_networkd_apply_config: false
 systemd_networkd_enable_resolved: true
 systemd_networkd_symlink_resolv_conf: true
@@ -13,7 +19,7 @@ systemd_networkd_symlink_resolv_conf: true
 # resolves it once at interface creation time. If DNS is not yet available (race
 # with DHCP/RA on the physical interface), the endpoint stays unresolved and the
 # tunnel never connects. This deploys a oneshot systemd service that waits for
-# DNS to become available, then reconfigures the WireGuard interface.
+# DNS to become available, then sets the endpoint, plus a periodic watcher.
 systemd_networkd_wireguard_refresh: true
 # Interval (seconds) for the periodic endpoint DNS watcher timer
 systemd_networkd_wireguard_watch_interval: 300

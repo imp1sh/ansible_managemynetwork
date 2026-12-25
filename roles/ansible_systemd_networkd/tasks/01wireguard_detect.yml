@@ -1,0 +1,38 @@
+---
+# Collects the WireGuard interfaces that have peers with a hostname as Endpoint:
+# [{iface: wg0, peers: [{key: <PublicKey>, host: vpn.example.org, port: 51820}]}]
+#
+# With systemd_networkd_wireguard_refresh: false the list is empty, so nothing is
+# deployed and everything deployed earlier is removed.
+- name: "MMN systemd_networkd - Extract WireGuard interfaces with hostname endpoints"
+  ansible.builtin.set_fact:
+    _systemd_networkd_wg_interfaces: >-
+      {%- set ns = namespace(ifs=[], iface='', peers=[], key='', endpoint='') -%}
+      {%- for _key, _sections in (systemd_networkd_netdev if systemd_networkd_wireguard_refresh | bool else {}).items() -%}
+        {%- set ns.iface = _key -%}
+        {%- set ns.peers = [] -%}
+        {%- for _section in _sections -%}
+          {%- for _opt in _section.NetDev | default([]) -%}
+            {%- set ns.iface = _opt.Name | default(ns.iface) -%}
+          {%- endfor -%}
+          {%- set ns.key = '' -%}
+          {%- set ns.endpoint = '' -%}
+          {%- for _opt in _section.WireGuardPeer | default([]) -%}
+            {%- set ns.key = _opt.PublicKey | default(ns.key) -%}
+            {%- set ns.endpoint = _opt.Endpoint | default(ns.endpoint) -%}
+          {%- endfor -%}
+          {%- set _host = ns.endpoint | regex_replace(':[0-9]+$', '') -%}
+          {%- if _host and ':' not in _host and _host is not match('[0-9.]+$') -%}
+            {%- set ns.peers = ns.peers + [{'key': ns.key, 'host': _host, 'port': ns.endpoint | regex_replace('^.*:', '')}] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {%- if ns.peers -%}
+          {%- set ns.ifs = ns.ifs + [{'iface': ns.iface, 'peers': ns.peers}] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.ifs }}
+
+- name: "MMN systemd_networkd - Show WireGuard interfaces with hostname endpoints"
+  ansible.builtin.debug:
+    var: _systemd_networkd_wg_interfaces
+  when: mmn_verbose | default(false) | bool

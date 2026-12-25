@@ -1,0 +1,50 @@
+---
+- name: "MMN systemd_networkd - Check if ifupdown is configured"
+  ansible.builtin.stat:
+    path: "/etc/network/interfaces"
+  register: _systemd_networkd_ifupdown
+
+- name: "MMN systemd_networkd - Remove ifupdown configuration"
+  when: _systemd_networkd_ifupdown.stat.exists
+  block:
+    - name: "MMN systemd_networkd - Find ifupdown config files in interfaces.d"
+      ansible.builtin.find:
+        paths: "/etc/network/interfaces.d"
+        patterns: "*"
+      register: _systemd_networkd_interfacesd
+
+    - name: "MMN systemd_networkd - Remove ifupdown config files from interfaces.d"
+      ansible.builtin.file:
+        path: "{{ interfacesd.path }}"
+        state: absent
+      loop: "{{ _systemd_networkd_interfacesd.files }}"
+      loop_control:
+        loop_var: interfacesd
+        label: "{{ interfacesd.path }}"
+      notify: "MMN systemd_networkd - Restart systemd-networkd"
+
+    - name: "MMN systemd_networkd - Reduce /etc/network/interfaces to loopback only"
+      ansible.builtin.copy:
+        dest: "/etc/network/interfaces"
+        content: |
+          # Managed by Ansible — systemd-networkd is the sole network manager.
+          # Do not edit manually.
+          auto lo
+          iface lo inet loopback
+        owner: root
+        group: root
+        mode: "0644"
+      notify: "MMN systemd_networkd - Restart systemd-networkd"
+
+    - name: "MMN systemd_networkd - Stop and disable networking.service (ifupdown)"
+      ansible.builtin.service:
+        name: "networking"
+        state: stopped
+        enabled: false
+      failed_when: false
+
+- name: "MMN systemd_networkd - Mask cloud-init-network.service if present"
+  ansible.builtin.systemd:
+    name: "cloud-init-network.service"
+    masked: true
+  failed_when: false

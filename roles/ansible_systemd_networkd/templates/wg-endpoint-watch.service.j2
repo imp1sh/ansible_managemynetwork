@@ -1,7 +1,7 @@
 [Unit]
-Description=Watch WireGuard {{ item.iface }} endpoint for DNS changes
+Description=Watch WireGuard {{ wg.iface }} endpoint for DNS changes
 After=systemd-networkd.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/wg-endpoint-watch-{{ item.iface }}.sh
+ExecStart=/usr/local/sbin/wg-endpoint-watch-{{ wg.iface }}.sh

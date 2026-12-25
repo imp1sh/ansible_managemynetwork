@@ -1,0 +1,21 @@
+---
+- name: "MMN systemd_networkd - Deploy link, netdev and network configuration files"
+  ansible.builtin.template:
+    src: "systemd_networkd_config.j2"
+    dest: "/etc/systemd/network/{{ config.1.key }}.{{ config.0.type }}"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  vars:
+    _all_files:
+      - type: link
+        files: "{{ systemd_networkd_link | dict2items }}"
+      - type: netdev
+        files: "{{ systemd_networkd_netdev | dict2items }}"
+      - type: network
+        files: "{{ systemd_networkd_network | dict2items }}"
+  loop: "{{ query('ansible.builtin.subelements', _all_files, 'files') }}"
+  loop_control:
+    loop_var: config
+    label: "{{ config.0.type }} - {{ config.1.key }}"
+  notify: "MMN systemd_networkd - Restart systemd-networkd"

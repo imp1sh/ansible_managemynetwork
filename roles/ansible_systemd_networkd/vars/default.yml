@@ -1,0 +1,6 @@
+---
+# Fallback for distributions that ship networkd and resolved with systemd
+_systemd_networkd_packages: []
+_systemd_networkd_packages_resolved: []
+_systemd_networkd_packages_wireguard:
+  - "wireguard-tools"

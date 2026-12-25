@@ -1,39 +1,38 @@
 ---
-# handlers for ansible_systemd_networkd
-
-- name: restart systemd-networkd
+# The wg-endpoint handlers are skipped in check mode, the units may not exist yet.
+- name: "MMN systemd_networkd - Restart systemd-networkd"
   become: true
-  service:
+  ansible.builtin.service:
     name: systemd-networkd
     state: restarted
-  when: systemd_networkd_apply_config
+  when: systemd_networkd_apply_config | bool
 
-- name: daemon-reload and enable wg refresh
+- name: "MMN systemd_networkd - Reload systemd for wg-endpoint units"
   become: true
   ansible.builtin.systemd:
     daemon_reload: true
 
-- name: Enable and start wg-endpoint-refresh services
+# Only relevant at boot. Not started here because it fails when the interface does
+# not exist yet; until the next boot the wg-endpoint-watch timer does the job.
+- name: "MMN systemd_networkd - Enable wg-endpoint-refresh services"
   become: true
   ansible.builtin.systemd:
-    name: "wg-endpoint-refresh-{{ item.iface }}"
+    name: "wg-endpoint-refresh-{{ wg.iface }}.service"
     enabled: true
-    state: started
-  loop: "{{ _wg_refresh_interfaces | default([]) }}"
+  loop: "{{ _systemd_networkd_wg_interfaces }}"
   loop_control:
-    label: "{{ item.iface }}"
+    loop_var: wg
+    label: "{{ wg.iface }}"
+  when: not ansible_check_mode
 
-- name: daemon-reload and enable wg watch
+- name: "MMN systemd_networkd - Enable and restart wg-endpoint-watch timers"
   become: true
   ansible.builtin.systemd:
-    daemon_reload: true
-
-- name: Enable wg-endpoint-watch timers
-  become: true
-  ansible.builtin.systemd:
-    name: "wg-endpoint-watch-{{ item.iface }}.timer"
+    name: "wg-endpoint-watch-{{ wg.iface }}.timer"
     enabled: true
-    state: started
-  loop: "{{ _wg_refresh_interfaces | default([]) }}"
+    state: restarted
+  loop: "{{ _systemd_networkd_wg_interfaces }}"
   loop_control:
-    label: "{{ item.iface }}"
+    loop_var: wg
+    label: "{{ wg.iface }}"
+  when: not ansible_check_mode

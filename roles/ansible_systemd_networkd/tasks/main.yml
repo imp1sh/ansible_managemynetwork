@@ -1,38 +1,71 @@
 ---
-- import_tasks: cleanup.yml
-
-- import_tasks: disable_ifupdown.yml
-
-- import_tasks: config.yml
-
-- name: Make sure systemd-resolved is installed
+- name: "MMN systemd_networkd - Is any link, netdev or network defined?"
+  when: >-
+    (systemd_networkd_link | length > 0) or
+    (systemd_networkd_netdev | length > 0) or
+    (systemd_networkd_network | length > 0)
   become: true
-  ansible.builtin.package:
-    name: systemd-resolved
-    state: present
+  block:
+    - name: "MMN systemd_networkd - Setting OS variables"
+      ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
+      vars:
+        params:
+          files:
+            - "{{ ansible_facts['distribution'] }}.yml"
+            - "{{ ansible_facts['os_family'] }}.yml"
+            - "default.yml"
+          paths:
+            - "{{ role_path }}/vars"
+
+    - name: "MMN systemd_networkd - Run input checks"
+      ansible.builtin.include_tasks: checks.yml
+
+    - name: "MMN systemd_networkd - Detect WireGuard endpoints"
+      ansible.builtin.include_tasks: 01wireguard_detect.yml
+
+    - name: "MMN systemd_networkd - Install packages"
+      ansible.builtin.include_tasks: 02install.yml
+      vars:
+        _systemd_networkd_packages_wanted: >-
+          {{ _systemd_networkd_packages
+          + (_systemd_networkd_packages_wireguard if _systemd_networkd_wg_interfaces | length > 0 else []) }}
+
+    # The order matters: networkd has to be configured and running before
+    # ifupdown is taken away, otherwise a failure in between cuts off the host.
+    - name: "MMN systemd_networkd - Deploy configuration"
+      ansible.builtin.include_tasks: 03config.yml
+
+    - name: "MMN systemd_networkd - Clean up unexpected configuration files"
+      ansible.builtin.include_tasks: 04cleanup.yml
+      when: systemd_networkd_cleanup | bool
+
+    - name: "MMN systemd_networkd - Handle systemd-networkd service"
+      ansible.builtin.include_tasks: 05service.yml
+
+    # Without any .network file networkd would not configure a single interface.
+    - name: "MMN systemd_networkd - Disable ifupdown"
+      ansible.builtin.include_tasks: 06disable_ifupdown.yml
+      when:
+        - systemd_networkd_disable_ifupdown | bool
+        - systemd_networkd_network | length > 0
+
+    # After networkd is running, because it provides the DNS servers to resolved
+    - name: "MMN systemd_networkd - Set up systemd-resolved"
+      ansible.builtin.include_tasks: 07resolved.yml
+      when: systemd_networkd_enable_resolved | bool
+
+    - name: "MMN systemd_networkd - Clean up stale WireGuard endpoint units"
+      ansible.builtin.include_tasks: 08wireguard_cleanup.yml
+
+    - name: "MMN systemd_networkd - Deploy WireGuard endpoint units"
+      ansible.builtin.include_tasks: 09wireguard_deploy.yml
+
+- name: "MMN systemd_networkd - Skip status feedback"
+  ansible.builtin.debug:
+    msg: >-
+      The role systemd_networkd did not run on host {{ inventory_hostname }} because
+      systemd_networkd_link, systemd_networkd_netdev and systemd_networkd_network are all empty.
   when:
-    - ansible_facts.distribution | lower == 'debian'
-    - ansible_facts.distribution_major_version | int >= 12
-
-- name: start and enable systemd-resolved
-  become: true
-  service:
-    name: systemd-resolved
-    enabled: yes
-    state: started
-  when: systemd_networkd_enable_resolved
-
-- name: replace /etc/resolv.conf with a symlink to the systemd-resolved stub
-  become: true
-  file:
-    path: /etc/resolv.conf
-    src: /run/systemd/resolve/stub-resolv.conf
-    state: link
-    force: yes
-  when: systemd_networkd_symlink_resolv_conf
-
-- name: WireGuard endpoint DNS refresh
-  ansible.builtin.include_tasks: wg_refresh.yml
-  when:
-    - systemd_networkd_wireguard_refresh | bool
-    - systemd_networkd_netdev | length > 0
+    - systemd_networkd_link | length == 0
+    - systemd_networkd_netdev | length == 0
+    - systemd_networkd_network | length == 0

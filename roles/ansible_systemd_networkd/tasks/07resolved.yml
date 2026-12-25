@@ -1,0 +1,21 @@
+---
+- name: "MMN systemd_networkd - Install systemd-resolved"
+  ansible.builtin.include_tasks: 02install.yml
+  vars:
+    _systemd_networkd_packages_wanted: "{{ _systemd_networkd_packages_resolved }}"
+
+- name: "MMN systemd_networkd - Enable and start systemd-resolved"
+  ansible.builtin.service:
+    name: systemd-resolved
+    enabled: true
+    state: started
+  # In check mode a missing package has not been installed, so there is no service
+  when: not (ansible_check_mode and 'systemd-resolved' in packages_installrole)
+
+- name: "MMN systemd_networkd - Symlink /etc/resolv.conf to the systemd-resolved stub"
+  ansible.builtin.file:
+    path: /etc/resolv.conf
+    src: /run/systemd/resolve/stub-resolv.conf
+    state: link
+    force: true
+  when: systemd_networkd_symlink_resolv_conf | bool

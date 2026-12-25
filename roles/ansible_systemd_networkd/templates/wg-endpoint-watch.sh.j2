@@ -1,61 +1,53 @@
 #!/bin/bash
 # WireGuard endpoint DNS watcher
-# Resolves the endpoint hostname, compares to the current wg endpoint,
-# and updates it directly via wg set when the IP changed.
+# Resolves the endpoint hostname of every peer, compares it to the current wg
+# endpoint and updates it directly via wg set when the IP changed.
 # No interface restart, no tunnel flap.
 # Called by wg-endpoint-watch-<iface>.service on a timer.
 
-set -eu
+set -u
 
-IFACE="{{ item.iface }}"
-ENDPOINT="{{ item.endpoint }}"
-HOSTNAME="{{ item.endpoint | split(':') | first }}"
-PORT="{{ item.endpoint | split(':') | last }}"
+IFACE="{{ wg.iface }}"
 
-# Resolve current DNS for the endpoint hostname
-NEW_IP=$(getent ahosts "$HOSTNAME" | awk '{print $1}' | head -1)
+# update_peer <public key> <hostname> <port>
+update_peer() {
+    local peer="$1" host="$2" port="$3" new_ip endpoint current_ip
 
-if [ -z "$NEW_IP" ]; then
-    echo "Failed to resolve $HOSTNAME, skipping"
-    exit 0
-fi
-
-# Get current endpoint from wg show
-# Output format: <pubkey>\t[<ipv6>]:<port>  OR  <pubkey>\t<ipv4>:<port>
-RAW_EP=$(wg show "$IFACE" endpoints 2>/dev/null | awk '{print $2}')
-
-if [ -z "$RAW_EP" ]; then
-    echo "No current endpoint for $IFACE, setting to $NEW_IP:$PORT"
-    PEER_KEY=$(wg show "$IFACE" peers 2>/dev/null | head -1)
-    if [ -n "$PEER_KEY" ]; then
-        wg set "$IFACE" peer "$PEER_KEY" endpoint "[$NEW_IP]:$PORT"
-        echo "Set endpoint for $IFACE to [$NEW_IP]:$PORT"
-    else
-        echo "No peer found for $IFACE, cannot set endpoint"
-        exit 1
+    # The key is not known to Ansible when PublicKeyFile= is used
+    if [ -z "$peer" ]; then
+        peer=$(wg show "$IFACE" peers)
+        if [ "$(echo "$peer" | wc -l)" -ne 1 ]; then
+            echo "$host: PublicKey is not set and $IFACE has several peers, cannot tell which one to update"
+            return 1
+        fi
     fi
-    exit 0
-fi
 
-# Extract IP from endpoint. IPv6 is bracketed [addr]:port, IPv4 is addr:port
-if [[ "$RAW_EP" == \[* ]]; then
-    # IPv6: [2001:db8::1]:51820
-    CURRENT_IP=$(echo "$RAW_EP" | sed 's/^\[//;s/\].*$//')
-else
-    # IPv4: 1.2.3.4:51820
-    CURRENT_IP=$(echo "$RAW_EP" | rev | cut -d: -f2- | rev)
-fi
-
-if [ "$NEW_IP" != "$CURRENT_IP" ]; then
-    echo "Endpoint changed: $CURRENT_IP -> $NEW_IP, updating $IFACE"
-    PEER_KEY=$(wg show "$IFACE" peers 2>/dev/null | head -1)
-    if [ -n "$PEER_KEY" ]; then
-        wg set "$IFACE" peer "$PEER_KEY" endpoint "[$NEW_IP]:$PORT"
-        echo "Updated endpoint for $IFACE to [$NEW_IP]:$PORT"
-    else
-        echo "No peer found for $IFACE, cannot update endpoint"
-        exit 1
+    new_ip=$(getent ahosts "$host" | awk 'NR == 1 {print $1}')
+    if [ -z "$new_ip" ]; then
+        echo "Failed to resolve $host, skipping"
+        return 0
     fi
-else
-    echo "Endpoint unchanged ($CURRENT_IP), no action"
-fi
+
+    # Output format: <pubkey>\t[<ipv6>]:<port>  OR  <pubkey>\t<ipv4>:<port>  OR  <pubkey>\t(none)
+    endpoint=$(wg show "$IFACE" endpoints | awk -v peer="$peer" '$1 == peer {print $2}')
+    if [ -z "$endpoint" ]; then
+        echo "$host: peer $peer not found on $IFACE, cannot set endpoint"
+        return 1
+    fi
+    current_ip="${endpoint%:*}"
+    current_ip="${current_ip#\[}"
+    current_ip="${current_ip%\]}"
+
+    if [ "$new_ip" = "$current_ip" ]; then
+        echo "$host: endpoint unchanged ($current_ip), no action"
+        return 0
+    fi
+    echo "$host: endpoint changed: $current_ip -> $new_ip, updating $IFACE"
+    wg set "$IFACE" peer "$peer" endpoint "[$new_ip]:$port"
+}
+
+RESULT=0
+{% for peer in wg.peers %}
+update_peer "{{ peer.key }}" "{{ peer.host }}" "{{ peer.port }}" || RESULT=1
+{% endfor %}
+exit $RESULT

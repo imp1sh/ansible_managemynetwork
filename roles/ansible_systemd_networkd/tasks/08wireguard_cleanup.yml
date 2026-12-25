@@ -1,0 +1,60 @@
+---
+# Removes wg-endpoint-refresh-* and wg-endpoint-watch-* files of interfaces that
+# are not in _systemd_networkd_wg_interfaces (anymore).
+
+- name: "MMN systemd_networkd - Find deployed WireGuard endpoint files"
+  ansible.builtin.find:
+    paths:
+      - "/etc/systemd/system"
+      - "/usr/local/sbin"
+    patterns:
+      - "wg-endpoint-refresh-*.service"
+      - "wg-endpoint-watch-*.service"
+      - "wg-endpoint-watch-*.timer"
+      - "wg-endpoint-watch-*.sh"
+  register: _systemd_networkd_wg_files
+
+- name: "MMN systemd_networkd - Determine stale WireGuard endpoint files"
+  ansible.builtin.set_fact:
+    _systemd_networkd_wg_stale: "{{ _systemd_networkd_wg_files.files | map(attribute='path') | difference(_expected_files) | sort }}"
+  vars:
+    _ifaces: "{{ _systemd_networkd_wg_interfaces | map(attribute='iface') | list }}"
+    _expected_files: >-
+      {{
+        (_ifaces | map('regex_replace', '^(.*)$', '/etc/systemd/system/wg-endpoint-refresh-\1.service') | list) +
+        (_ifaces | map('regex_replace', '^(.*)$', '/etc/systemd/system/wg-endpoint-watch-\1.service') | list) +
+        (_ifaces | map('regex_replace', '^(.*)$', '/etc/systemd/system/wg-endpoint-watch-\1.timer') | list) +
+        (_ifaces | map('regex_replace', '^(.*)$', '/usr/local/sbin/wg-endpoint-watch-\1.sh') | list)
+      }}
+
+- name: "MMN systemd_networkd - Stop and disable stale WireGuard endpoint units"
+  ansible.builtin.systemd:
+    name: "{{ stale | basename }}"
+    state: stopped
+    enabled: false
+  loop: "{{ _systemd_networkd_wg_stale | select('match', '.*(/wg-endpoint-refresh-.*[.]service|[.]timer)$') | list }}"
+  loop_control:
+    loop_var: stale
+
+# A failed unit stays in "systemctl --failed" even after its file is gone. Units
+# that are not loaded cannot be reset, which is fine.
+- name: "MMN systemd_networkd - Reset failed state of stale WireGuard endpoint units"
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - reset-failed
+      - "{{ stale | basename }}"
+  loop: "{{ _systemd_networkd_wg_stale | select('match', '.*[.](service|timer)$') | list }}"
+  loop_control:
+    loop_var: stale
+  changed_when: false
+  failed_when: false
+
+- name: "MMN systemd_networkd - Remove stale WireGuard endpoint files"
+  ansible.builtin.file:
+    path: "{{ stale }}"
+    state: absent
+  loop: "{{ _systemd_networkd_wg_stale }}"
+  loop_control:
+    loop_var: stale
+  notify: "MMN systemd_networkd - Reload systemd for wg-endpoint units"

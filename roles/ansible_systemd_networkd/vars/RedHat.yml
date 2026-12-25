@@ -1,0 +1,8 @@
+---
+# Also used for Fedora, Rocky, Alma etc. On EL systemd-networkd comes from EPEL.
+_systemd_networkd_packages:
+  - "systemd-networkd"
+_systemd_networkd_packages_resolved:
+  - "systemd-resolved"
+_systemd_networkd_packages_wireguard:
+  - "wireguard-tools"

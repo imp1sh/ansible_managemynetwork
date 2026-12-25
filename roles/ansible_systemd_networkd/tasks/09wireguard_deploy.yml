@@ -1,0 +1,67 @@
+---
+# For every interface in _systemd_networkd_wg_interfaces:
+# 1. A oneshot boot service that waits for DNS, then runs the watcher script once
+# 2. A periodic watcher script + timer that detects endpoint IP changes and
+#    updates the peers without interface restart (no tunnel flap)
+#
+# This fixes two problems:
+# - Race condition at boot: WG interface comes up before DNS is available
+# - Dynamic endpoint: server IP changes, DNS updates, but networkd keeps
+#   sending to the old cached IP forever
+
+- name: "MMN systemd_networkd - Deploy WireGuard endpoint watch script"
+  ansible.builtin.template:
+    src: wg-endpoint-watch.sh.j2
+    dest: "/usr/local/sbin/wg-endpoint-watch-{{ wg.iface }}.sh"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ _systemd_networkd_wg_interfaces }}"
+  loop_control:
+    loop_var: wg
+    label: "{{ wg.iface }}"
+
+- name: "MMN systemd_networkd - Deploy WireGuard endpoint refresh boot service"
+  ansible.builtin.template:
+    src: wg-endpoint-refresh.service.j2
+    dest: "/etc/systemd/system/wg-endpoint-refresh-{{ wg.iface }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _systemd_networkd_wg_interfaces }}"
+  loop_control:
+    loop_var: wg
+    label: "{{ wg.iface }}"
+  notify:
+    - "MMN systemd_networkd - Reload systemd for wg-endpoint units"
+    - "MMN systemd_networkd - Enable wg-endpoint-refresh services"
+
+- name: "MMN systemd_networkd - Deploy WireGuard endpoint watch service"
+  ansible.builtin.template:
+    src: wg-endpoint-watch.service.j2
+    dest: "/etc/systemd/system/wg-endpoint-watch-{{ wg.iface }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _systemd_networkd_wg_interfaces }}"
+  loop_control:
+    loop_var: wg
+    label: "{{ wg.iface }}"
+  notify:
+    - "MMN systemd_networkd - Reload systemd for wg-endpoint units"
+    - "MMN systemd_networkd - Enable and restart wg-endpoint-watch timers"
+
+- name: "MMN systemd_networkd - Deploy WireGuard endpoint watch timer"
+  ansible.builtin.template:
+    src: wg-endpoint-watch.timer.j2
+    dest: "/etc/systemd/system/wg-endpoint-watch-{{ wg.iface }}.timer"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ _systemd_networkd_wg_interfaces }}"
+  loop_control:
+    loop_var: wg
+    label: "{{ wg.iface }}"
+  notify:
+    - "MMN systemd_networkd - Reload systemd for wg-endpoint units"
+    - "MMN systemd_networkd - Enable and restart wg-endpoint-watch timers"

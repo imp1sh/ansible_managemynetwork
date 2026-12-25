@@ -1,12 +1,14 @@
 [Unit]
-Description=Reconfigure WireGuard {{ item.iface }} after DNS is available
+Description=Set WireGuard {{ wg.iface }} endpoint after DNS is available
 After=systemd-networkd-wait-online.service
 Wants=systemd-networkd-wait-online.service
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do getent ahosts {{ item.endpoint | split(":") | first }} && exit 0; sleep 1; done; exit 1'
-ExecStart=/bin/sh -c 'networkctl reconfigure {{ item.iface }}'
+{% for host in wg.peers | map(attribute='host') | unique %}
+ExecStartPre=-/bin/sh -c 'for i in $(seq 1 30); do getent ahosts {{ host }} && exit 0; sleep 1; done; exit 1'
+{% endfor %}
+ExecStart=/usr/local/sbin/wg-endpoint-watch-{{ wg.iface }}.sh
 RemainAfterExit=yes
 
 [Install]

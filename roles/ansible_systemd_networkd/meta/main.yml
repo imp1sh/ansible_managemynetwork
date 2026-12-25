@@ -3,18 +3,21 @@ galaxy_info:
   role_name: ansible_systemd_networkd
   author: imp1sh
   description: Configures systemd-networkd with WireGuard endpoint refresh support
+  company: libcom.de
+  issue_tracker_url: https://github.com/imp1sh/ansible_managemynetwork/issues
   license: BSD-3-Clause
-  min_ansible_version: "2.14"
+  min_ansible_version: "2.11"
   platforms:
     - name: Debian
       versions:
-        - all
+        - bookworm
+        - trixie
     - name: Ubuntu
       versions:
-        - all
+        - noble
     - name: EL
       versions:
-        - all
+        - "9"
     - name: Fedora
       versions:
         - all

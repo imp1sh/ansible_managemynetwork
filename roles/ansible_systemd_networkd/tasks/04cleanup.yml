@@ -1,0 +1,20 @@
+---
+- name: "MMN systemd_networkd - Find unexpected configuration files"
+  ansible.builtin.find:
+    paths: "/etc/systemd/network"
+    patterns: "*"
+  register: _systemd_networkd_files
+
+- name: "MMN systemd_networkd - Remove unexpected configuration files"
+  ansible.builtin.file:
+    path: "/etc/systemd/network/{{ unexpected }}"
+    state: absent
+  vars:
+    _expected_files:
+      - "{{ systemd_networkd_link.keys() | map('regex_replace', '^(.*)$', '\\1.link') | list }}"
+      - "{{ systemd_networkd_netdev.keys() | map('regex_replace', '^(.*)$', '\\1.netdev') | list }}"
+      - "{{ systemd_networkd_network.keys() | map('regex_replace', '^(.*)$', '\\1.network') | list }}"
+  loop: "{{ _systemd_networkd_files.files | map(attribute='path') | map('basename') | difference(_expected_files | flatten) | list }}"
+  loop_control:
+    loop_var: unexpected
+  notify: "MMN systemd_networkd - Restart systemd-networkd"
