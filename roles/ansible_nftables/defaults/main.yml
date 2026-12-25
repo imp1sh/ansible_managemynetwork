@@ -20,6 +20,10 @@ nftables_default_synflood_protect: false
 nftables_default_synflood_rate: "25/second"
 nftables_default_synflood_burst: 50
 
+# Log rejected and dropped packets. This is the default for all zones, the
+# attribute "log" of a zone overrides it. It also decides about traffic that
+# belongs to no zone.
+nftables_default_log: true
 # Rate limit for all log statements. Set to "" to log every packet.
 nftables_log_limit: "10/minute"
 
@@ -49,34 +53,28 @@ nftables_zonesdefault:
     input: "REJECT"
     forward: "REJECT"
     output: "ACCEPT"
-    log: true
     masq: true
     mtu_fix: true
   NEIGHBOURS:
     input: "REJECT"
     forward: "ACCEPT"
     output: "ACCEPT"
-    log: true
   GUESTS:
     input: "REJECT"
     forward: "ACCEPT"
     output: "ACCEPT"
-    log: true
   LAN:
     input: "ACCEPT"
     forward: "ACCEPT"
     output: "ACCEPT"
-    log: true
   DMZ:
     input: "REJECT"
     forward: "REJECT"
     output: "ACCEPT"
-    log: true
   MGMT:
     input: "REJECT"
     forward: "REJECT"
     output: "ACCEPT"
-    log: true
 
 nftables_forwardingsdefault:
   - src: "LAN"

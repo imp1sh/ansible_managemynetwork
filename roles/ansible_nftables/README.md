@@ -24,6 +24,7 @@ OpenWrt already has fw4, use `ansible_openwrtfirewall` there. For the same reaso
 - [ipsets](#ipsets)
 - [Lockout protection](#lockout-protection)
 - [Containers](#containers)
+- [Logging](#logging)
 - [Global settings](#global-settings)
 - [Raw nftables code](#raw-nftables-code)
 - [Distributions](#distributions)
@@ -101,14 +102,14 @@ A device can only be in one zone, unless the zones are told apart by `subnets`.
 
 The role ships six zones, the same ones as [ansible_openwrtfirewall](../ansible_openwrtfirewall/README.md). They are defined in `nftables_zonesdefault`:
 
-| Zone | Meant for | `input` | `forward` | `output` | `log` | `masq` | `mtu_fix` |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `WAN` | Internet uplink | `REJECT` | `REJECT` | `ACCEPT` | yes | yes | yes |
-| `LAN` | Your own clients | `ACCEPT` | `ACCEPT` | `ACCEPT` | yes | no | no |
-| `DMZ` | Servers and services | `REJECT` | `REJECT` | `ACCEPT` | yes | no | no |
-| `MGMT` | Management, e.g. IPMI, switches, access points | `REJECT` | `REJECT` | `ACCEPT` | yes | no | no |
-| `GUESTS` | Guests, e.g. guest wifi | `REJECT` | `ACCEPT` | `ACCEPT` | yes | no | no |
-| `NEIGHBOURS` | Links to neighbours | `REJECT` | `ACCEPT` | `ACCEPT` | yes | no | no |
+| Zone | Meant for | `input` | `forward` | `output` | `masq` | `mtu_fix` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `WAN` | Internet uplink | `REJECT` | `REJECT` | `ACCEPT` | yes | yes |
+| `LAN` | Your own clients | `ACCEPT` | `ACCEPT` | `ACCEPT` | no | no |
+| `DMZ` | Servers and services | `REJECT` | `REJECT` | `ACCEPT` | no | no |
+| `MGMT` | Management, e.g. IPMI, switches, access points | `REJECT` | `REJECT` | `ACCEPT` | no | no |
+| `GUESTS` | Guests, e.g. guest wifi | `REJECT` | `ACCEPT` | `ACCEPT` | no | no |
+| `NEIGHBOURS` | Links to neighbours | `REJECT` | `ACCEPT` | `ACCEPT` | no | no |
 
 **They are inactive until you attach a device.** Only the name and the devices are needed, everything else comes from the table:
 
@@ -171,7 +172,7 @@ nftables_zoneshost:
 | `masq6` | boolean | `false` | Masquerading for IPv6 |
 | `masq_src`, `masq_dest` | list | any address | Limit masquerading to source / destination addresses, `!` negates |
 | `mtu_fix` | boolean | `false` | MSS clamping, for uplinks with a small MTU like PPPoE |
-| `log` | boolean | `false` | Log rejected and dropped packets, limited by `nftables_log_limit` |
+| `log` | boolean | `nftables_default_log` | Log rejected and dropped packets, see [Logging](#logging) |
 | `counter` | boolean | `false` | Count packets |
 | `accept_dnat` | boolean | `false` | Accept forwarded traffic that another table has DNATed, see [Containers](#containers) |
 | `disabled` | boolean | `false` | Ignore the zone |
@@ -786,6 +787,54 @@ nftables_ruleshost:
 
 With `accept_dnat` every published port is reachable from that zone.
 
+## Logging
+
+`nftables_default_log` decides globally if packets that are rejected or dropped by a policy are logged. `log` of a zone overrides it in both directions:
+
+| `nftables_default_log` | `log` of the zone | Logged |
+| --- | --- | --- |
+| `true` (default) | not set | yes |
+| `true` | `false` | no |
+| `false` | not set | no |
+| `false` | `true` | yes |
+
+Log everything except the noise from the internet:
+
+```yaml
+nftables_default_log: true
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+    log: false
+  LAN:
+    devices: ["eth1"]
+```
+
+Log nothing except what guests are trying to do:
+
+```yaml
+nftables_default_log: false
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+  GUESTS:
+    devices: ["eth0.30"]
+    log: true
+```
+
+The messages are in the kernel log, `journalctl -k`. The prefix tells which policy it was:
+
+| Prefix | Meaning | Decided by |
+| --- | --- | --- |
+| `reject WAN in: ` | from `WAN` to this host | `log` of `WAN` |
+| `reject WAN forward: ` | from `WAN` to another zone | `log` of `WAN`, the zone the packet comes from |
+| `reject WAN out: ` | from this host to `WAN`, or between two devices of `WAN` | `log` of `WAN` |
+| `reject input: `, `reject forward: `, `reject output: ` | device without a zone | `nftables_default_log` |
+
+With the policy `DROP` they start with `drop`. Every log statement is limited to `nftables_log_limit`, `10/minute` by default, so not every packet shows up in the log.
+
+Packets that are rejected or dropped by a **rule** are not affected, set `log: true` for the rule. The only exception are rules with `dest` set to a zone and the target `REJECT` or `DROP`: they use the policy chain of that zone and are logged if the zone is. Invalid packets are dropped without a log message.
+
 ## Global settings
 
 | Variable | Default | Description |
@@ -800,6 +849,7 @@ With `accept_dnat` every published port is reachable from that zone.
 | `nftables_default_synflood_protect` | `false` | Limit new TCP connections to this host. The limit is for all clients together |
 | `nftables_default_synflood_rate` | `25/second` | Raise it before enabling the protection on a busy server |
 | `nftables_default_synflood_burst` | `50` | |
+| `nftables_default_log` | `true` | Log rejected and dropped packets, see [Logging](#logging) |
 | `nftables_log_limit` | `10/minute` | Limit of every log statement, `""` logs every packet |
 | `nftables_management_enabled` | `true` | See [Lockout protection](#lockout-protection) |
 | `nftables_management_src` | `[]` | Who may use SSH, mandatory |
@@ -811,8 +861,6 @@ With `accept_dnat` every published port is reachable from that zone.
 | `nftables_includes` | `[]` | See [Raw nftables code](#raw-nftables-code) |
 
 `mmn_verbose: true` prints the merged zones, rules, forwardings, redirects and ipsets. That helps if a group variable does not end up on the host as expected.
-
-Log messages go to the kernel log (`journalctl -k`), with a prefix like `reject WAN in: ` or the name of the rule.
 
 ## Raw nftables code
 
@@ -826,7 +874,7 @@ For everything this role has no attribute for:
 | `content` | The code |
 | `path` | Instead of `content`: a file on the host. It has to exist at boot, otherwise no ruleset is loaded |
 
-Chains: `input`, `forward`, `output`, `dstnat`, `srcnat`, `mangle_forward`, and for every active zone `input_ZONE`, `forward_ZONE`, `output_ZONE`, `dstnat_ZONE` and `srcnat_ZONE`.
+Traffic of a zone does not reach `chain-post` of `input` and `forward`, use the chain of the zone for that. Chains: `input`, `forward`, `output`, `dstnat`, `srcnat`, `mangle_forward`, and for every active zone `input_ZONE`, `forward_ZONE`, `output_ZONE`, `dstnat_ZONE` and `srcnat_ZONE`.
 
 ```yaml
 nftables_includes:

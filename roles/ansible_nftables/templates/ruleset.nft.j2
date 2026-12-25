@@ -110,6 +110,9 @@ table inet {{ nftables_table }} {
 {{ fw.zonelines(zone, false, 'jump input_' ~ name ~ ' comment "Handle ' ~ name ~ ' input traffic"') }}{# #}
 {% endfor %}
 {{ fw.includes('chain-post', 'input') }}{# #}
+{% if nftables_default_input != 'ACCEPT' and nftables_default_log | bool %}
+		{{ fw.loglimit() }}log prefix "{{ nftables_default_input | lower }} input: "
+{% endif %}
 {% if nftables_default_input == 'REJECT' %}
 		jump handle_reject
 {% endif %}
@@ -130,6 +133,9 @@ table inet {{ nftables_table }} {
 {{ fw.zonelines(zone, false, 'jump forward_' ~ name ~ ' comment "Handle ' ~ name ~ ' forward traffic"') }}{# #}
 {% endfor %}
 {{ fw.includes('chain-post', 'forward') }}{# #}
+{% if nftables_default_forward != 'ACCEPT' and nftables_default_log | bool %}
+		{{ fw.loglimit() }}log prefix "{{ nftables_default_forward | lower }} forward: "
+{% endif %}
 {% if nftables_default_forward == 'REJECT' %}
 		jump handle_reject
 {% endif %}
@@ -151,6 +157,9 @@ table inet {{ nftables_table }} {
 {{ fw.zonelines(zone, true, 'jump output_' ~ name ~ ' comment "Handle ' ~ name ~ ' output traffic"') }}{# #}
 {% endfor %}
 {{ fw.includes('chain-post', 'output') }}{# #}
+{% if nftables_default_output != 'ACCEPT' and nftables_default_log | bool %}
+		{{ fw.loglimit() }}log prefix "{{ nftables_default_output | lower }} output: "
+{% endif %}
 {% if nftables_default_output == 'REJECT' %}
 		jump handle_reject
 {% endif %}
@@ -168,7 +177,7 @@ table inet {{ nftables_table }} {
 	}
 {% endif %}
 {% for name, zone in zones.items() %}
-{% set log = zone.log | default(false) | bool %}
+{% set log = zone.log | default(nftables_default_log) | bool %}
 {% set count = 'counter ' if zone.counter | default(false) | bool else '' %}
 {% set used = [zone.forward, zone.output] %}
 {% for f in forwardings if f.dest == name %}{% set _ = used.append('ACCEPT') %}{% endfor %}
@@ -214,8 +223,12 @@ table inet {{ nftables_table }} {
 {% endif %}
 {{ fw.includes('chain-post', 'forward_' ~ name) }}{# #}
 		jump {{ zone.forward | lower }}_to_{{ name }}
-{% if nftables_default_forward != 'ACCEPT' and log %}
+{# the verdict is repeated here, so that the zone alone decides about logging #}
+{% if nftables_default_forward != 'ACCEPT' %}
+{% if log %}
 		{{ fw.loglimit() }}log prefix "{{ nftables_default_forward | lower }} {{ name }} forward: "
+{% endif %}
+		{{ fw.verdict(nftables_default_forward) }}
 {% endif %}
 	}
 

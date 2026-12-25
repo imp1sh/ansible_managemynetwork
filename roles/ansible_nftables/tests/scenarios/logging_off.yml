@@ -1,0 +1,11 @@
+---
+# eth2 is in no zone
+nftables_default_log: false
+nftables_default_forward: "DROP"
+nftables_zoneshost:
+  WAN:
+    devices: "eth0"
+    log: true
+  LAN:
+    devices: "eth1"
+    input: "REJECT"

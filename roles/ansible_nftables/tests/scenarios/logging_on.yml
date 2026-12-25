@@ -1,0 +1,9 @@
+---
+# eth2 is in no zone
+nftables_zoneshost:
+  WAN:
+    devices: "eth0"
+  LAN:
+    devices: "eth1"
+    input: "REJECT"
+    log: false

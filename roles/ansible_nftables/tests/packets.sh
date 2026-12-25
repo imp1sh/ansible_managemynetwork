@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 if [ "${1:-}" != "inside" ]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-    for s in router server policy_drop containers ownzones; do
+    for s in router server policy_drop containers ownzones logging_on logging_off; do
         ansible-playbook -i inventory.yml render.yml -e "scenario=scenarios/$s.yml" -e "output=$tmp/$s.nft" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
     done
     unshare -rnm bash ./packets.sh inside "$tmp"
@@ -127,6 +127,21 @@ t open   wan 203.0.113.1 443 "own zones only: rule of a zone"
 t closed wan 203.0.113.1 9999 "own zones only: input policy"
 t open   lan 203.0.113.2 9999 "own zones only: forwarding"
 t closed dmz 203.0.113.2 9999 "own zones only: no forwarding without an entry"
+
+# Log messages of a network namespace are not visible, so count them instead.
+logged() { # scenario expected prefixes, sorted
+    sed 's/log prefix/counter log prefix/' "$tmp/$1.nft" >"$tmp/$1_count.nft"; load "$1_count"
+    for c in "wan 203.0.113.1" "wan 172.16.33.99" "lan 172.16.33.1" "lan 10.5.0.5" "dmz 10.5.0.1" "dmz 172.16.33.99"; do
+        ip netns exec ${c% *} python3 peer.py connect ${c#* } 9999 >/dev/null
+    done
+    r=$(ip netns exec fw nft list table inet mmn | sed -n 's/.*counter packets [1-9].* log prefix "\(.*\): ".*/\1/p' | LC_ALL=C sort | paste -sd,)
+    if [ "$r" = "$2" ]; then echo "ok    $1: $r"; else echo "FAIL  $1: expected '$2', got '$r'"; failed=1; fi
+}
+logged logging_on "reject WAN forward,reject WAN in,reject forward,reject input"
+if ip netns exec fw nft list table inet mmn | grep -q 'counter packets 1 .*log prefix "reject forward: "'; then
+    echo "ok    logging_on: packets of a zone are not logged again by the global rule"
+else echo "FAIL  logging_on: packets of a zone are logged twice"; failed=1; fi
+logged logging_off "drop WAN forward,reject WAN in"
 
 kill $(jobs -p) 2>/dev/null || true
 [ $failed = 0 ] && echo "all tests passed"
