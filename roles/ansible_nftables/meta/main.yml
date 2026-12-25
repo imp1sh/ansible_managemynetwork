@@ -1,28 +1,34 @@
+---
 galaxy_info:
-  role_name: nftables
-  author: imp1sh
-  deprecated: true
-  description: "[DEPRECATED] configures nftables plain without the need of wrappers. firewall/workstation/server mode. Development stopped; prefer OS-integrated wrappers (ufw/firewalld)."
+  role_name: ansible_nftables
+  author: Jochen Demmer
+  description: Zone based nftables firewall for servers and routers, modelled after OpenWrt's fw4
+  company: libcom.de
+  issue_tracker_url: https://github.com/imp1sh/ansible_managemynetwork/issues
   license: BSD-3-Clause
-  min_ansible_version: 2.0
+  min_ansible_version: "2.11"
   platforms:
-  - name: Alpine
-    versions:
-    - all
-  - name: Debian
-    versions:
-    - Jessie
-    - Stretch
-    - Buster
-  - name: EL
-    versions:
-    - 8
-  galaxy_tags:
-  - nftables
-  - firewall
-  - filter
-  - packetfilter
-  - router
-  - stateful
-
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+    - name: Ubuntu
+      versions:
+        - noble
+    - name: EL
+      versions:
+        - "9"
+    - name: Alpine
+      versions:
+        - all
+    - name: Fedora
+      versions:
+        - all
+    - name: ArchLinux
+      versions:
+        - all
+    - name: opensuse
+      versions:
+        - all
+  galaxy_tags: [nftables, firewall, zones, router, nat, security]
 dependencies: []

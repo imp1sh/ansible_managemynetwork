@@ -1,0 +1,68 @@
+---
+# Precedence: default < group < host. "all" is a valid group key.
+- name: "MMN nftables - Merge zones and rules"
+  ansible.builtin.set_fact:
+    # recursive: "devices" is enough to use a default zone, "enabled: false" to drop a default rule
+    _nftables_zones: >-
+      {{ ([nftables_zonesdefault if nftables_setdefaultzones | bool else {}]
+      + (_nftables_groups | select('in', nftables_zonesgroup | default({}))
+      | map('extract', nftables_zonesgroup | default({})) | list)
+      + [nftables_zoneshost | default({})]) | combine(recursive=true) }}
+    _nftables_rules: >-
+      {{ ([nftables_rulesdefault if nftables_setdefaultrules | bool else {}]
+      + (_nftables_groups | select('in', nftables_rulesgroup | default({}))
+      | map('extract', nftables_rulesgroup | default({})) | list)
+      + [nftables_ruleshost | default({})]) | combine(recursive=true) }}
+
+# Without the predefined zones their DHCP rules are pointless. Rules of the user
+# are not filtered, an unknown zone there is a mistake and has to be reported.
+- name: "MMN nftables - Remove predefined rules of removed zones"
+  ansible.builtin.set_fact:
+    _nftables_rules: >-
+      {{ _nftables_rules | dict2items | rejectattr('key', 'in', _orphaned) | items2dict }}
+  vars:
+    _orphaned: >-
+      {{ _nftables_rules | dict2items | selectattr('key', 'in', nftables_rulesdefault)
+      | selectattr('value.src', 'defined') | rejectattr('value.src', 'in', ['*'] + (_nftables_zones.keys() | list))
+      | map(attribute='key') | list }}
+
+- name: "MMN nftables - Merge forwardings, redirects and ipsets"
+  ansible.builtin.set_fact:
+    _nftables_forwardings: >-
+      {{ (nftables_forwardingsdefault if nftables_setdefaultzones | bool else [])
+      + (_nftables_groups | select('in', nftables_forwardingsgroup | default({}))
+      | map('extract', nftables_forwardingsgroup | default({})) | flatten)
+      + (nftables_forwardingshost | default([])) }}
+    _nftables_redirects: >-
+      {{ ((_nftables_groups | select('in', nftables_redirectsgroup | default({}))
+      | map('extract', nftables_redirectsgroup | default({})) | list)
+      + [nftables_redirectshost | default({})]) | combine(recursive=true) }}
+    _nftables_ipsets: >-
+      {{ ((_nftables_groups | select('in', nftables_ipsetsgroup | default({}))
+      | map('extract', nftables_ipsetsgroup | default({})) | list)
+      + [nftables_ipsetshost | default({})]) | combine(recursive=true) }}
+
+- name: "MMN nftables - Reset list of active zones"
+  ansible.builtin.set_fact:
+    _nftables_zonesactive: []
+
+- name: "MMN nftables - Determine active zones"
+  ansible.builtin.set_fact:
+    _nftables_zonesactive: "{{ _nftables_zonesactive + [zone.key] }}"
+  loop: "{{ _nftables_zones | dict2items }}"
+  loop_control:
+    loop_var: zone
+    label: "{{ zone.key }}"
+  when:
+    - not zone.value.disabled | default(false) | bool
+    - ([zone.value.devices | default([]), zone.value.subnets | default([])] | flatten | length) > 0
+
+- name: "MMN nftables - Show merged configuration"
+  ansible.builtin.debug:
+    msg:
+      zones: "{{ _nftables_zones }}"
+      forwardings: "{{ _nftables_forwardings }}"
+      rules: "{{ _nftables_rules }}"
+      redirects: "{{ _nftables_redirects }}"
+      ipsets: "{{ _nftables_ipsets }}"
+  when: mmn_verbose | default(false) | bool

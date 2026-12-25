@@ -1,0 +1,13 @@
+---
+nftables_packages:
+  - "nftables"
+nftables_servicename: "nftables"
+nftables_binpath: "/usr/sbin/nft"
+# The file nftables.service loads at boot
+nftables_mainconf: "/etc/nftables/rules/main.nft"
+nftables_pathconfig: "/etc/nftables"
+nftables_fileowner: "root"
+nftables_filegroup: "root"
+nftables_conflicting_services:
+  - "firewalld"
+  - "ufw"

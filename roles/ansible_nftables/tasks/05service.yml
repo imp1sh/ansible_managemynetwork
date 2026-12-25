@@ -1,0 +1,66 @@
+---
+- name: "MMN nftables - Read current main config"
+  ansible.builtin.slurp:
+    src: "{{ nftables_mainconf }}"
+  register: _nftables_oldconf
+  failed_when: false
+
+# The former version of this role owned "inet filter" and lower case chains in "ip nat"
+- name: "MMN nftables - Remove live ruleset of the former role version"
+  ansible.builtin.command:
+    cmd: "{{ nftables_binpath }} {{ legacyobject }}"
+  loop:
+    - "delete table inet filter"
+    - "delete chain ip nat prerouting"
+    - "delete chain ip nat postrouting"
+  loop_control:
+    loop_var: legacyobject
+  register: _nftables_legacy_cleanup
+  changed_when: _nftables_legacy_cleanup.rc == 0
+  failed_when: false
+  when:
+    - _nftables_oldconf.content is defined
+    - (_nftables_oldconf.content | b64decode) is search('# Deployed by Ansible\s+flush ruleset')
+
+- name: "MMN nftables - Make sure main config directory exists"
+  ansible.builtin.file:
+    path: "{{ nftables_mainconf | dirname }}"
+    state: directory
+  when: nftables_mainconf is match(nftables_pathconfig ~ '/')
+
+- name: "MMN nftables - Deploy main config"
+  ansible.builtin.template:
+    src: "main.conf.j2"
+    dest: "{{ nftables_mainconf }}"
+    owner: "{{ nftables_fileowner }}"
+    group: "{{ nftables_filegroup }}"
+    mode: "0600"
+    backup: true
+
+- name: "MMN nftables - Gather services"
+  ansible.builtin.service_facts:
+  when: nftables_disable_conflicting | bool
+
+- name: "MMN nftables - Stop and disable conflicting services"
+  ansible.builtin.service:
+    name: "{{ conflicting }}"
+    state: stopped
+    enabled: false
+  loop: "{{ nftables_conflicting_services }}"
+  loop_control:
+    loop_var: conflicting
+  when:
+    - nftables_disable_conflicting | bool
+    - _service.status | default('not-found') != 'not-found'
+  vars:
+    _services: "{{ ansible_facts.services | default({}) }}"
+    _service: "{{ _services[conflicting ~ '.service'] | default(_services[conflicting] | default({})) }}"
+
+# Not started on purpose: the ruleset is already live and on some distributions
+# starting the service flushes the tables of all other programs.
+- name: "MMN nftables - Enable nftables service"
+  ansible.builtin.service:
+    name: "{{ nftables_servicename }}"
+    enabled: true
+  # check mode on a new host: the package is not installed, so there is no service yet
+  when: not ansible_check_mode or _nftables_files.results[1].stat.exists

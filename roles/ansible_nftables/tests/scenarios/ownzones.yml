@@ -1,0 +1,28 @@
+---
+nftables_setdefaultzones: false
+nftables_zoneshost:
+  UPLINK:
+    devices: "eth0"
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+    masq: true
+  INSIDE:
+    devices: "eth1"
+    input: "ACCEPT"
+    forward: "ACCEPT"
+    output: "ACCEPT"
+  LAB:
+    devices: "eth2"
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+nftables_forwardingshost:
+  - src: "INSIDE"
+    dest: "UPLINK"
+nftables_ruleshost:
+  "HTTPS":
+    src: "UPLINK"
+    proto: "tcp"
+    dest_port: 443
+    target: "ACCEPT"

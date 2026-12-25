@@ -1,0 +1,15 @@
+---
+nftables_default_input: "DROP"
+nftables_default_forward: "DROP"
+nftables_default_synflood_protect: true
+nftables_zoneshost:
+  WAN:
+    devices: "eth0"
+    input: "DROP"
+    forward: "DROP"
+nftables_ruleshost:
+  "HTTPS":
+    src: "WAN"
+    proto: "tcp"
+    dest_port: "https"
+    target: "ACCEPT"

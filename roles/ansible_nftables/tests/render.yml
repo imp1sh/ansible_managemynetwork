@@ -1,0 +1,27 @@
+---
+# Renders a scenario without touching the system. Used by packets.sh
+- name: Render ruleset
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+    - ../vars/main.yml
+    - ../vars/default.yml
+    - scenarios/common.yml
+    - "{{ zones | default('scenarios/common.yml') }}"
+    - "{{ scenario }}"
+  tasks:
+    - name: Merge variables
+      ansible.builtin.include_tasks: ../tasks/01merge.yml
+
+    - name: Run input checks
+      ansible.builtin.include_tasks: ../tasks/checks.yml
+      vars:
+        ansible_facts: {distribution: "Debian"}
+
+    - name: Render ruleset
+      ansible.builtin.template:
+        src: ../templates/ruleset.nft.j2
+        dest: "{{ output }}"
+        lstrip_blocks: true
+        mode: "0600"

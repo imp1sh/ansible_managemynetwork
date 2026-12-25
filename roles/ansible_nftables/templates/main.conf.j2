@@ -1,0 +1,5 @@
+#!{{ nftables_binpath }} -f
+# {{ ansible_managed }}
+# Only loads the table of this role. There is no "flush ruleset" on purpose, the
+# tables of fail2ban, podman, docker and others have to stay intact.
+include "{{ _nftables_active }}"

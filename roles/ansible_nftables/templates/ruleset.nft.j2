@@ -1,0 +1,320 @@
+{% import "macros.nft.j2" as fw with context %}
+{% set zones = {} %}
+{% for name in _nftables_zonesactive %}
+{% set _ = zones.update({name: _nftables_zones[name]}) %}
+{% endfor %}
+{# enabled rules, sorted into the chains they belong to #}
+{% set chains = {} %}
+{% set skipped = [] %}
+{% for name, r in _nftables_rules.items() if r.enabled | default(true) | bool %}
+{% set known = ['*'] + (zones.keys() | list) %}
+{% if r.src | default('*') not in known or r.dest | default('*') not in known %}
+{% set _ = skipped.append(name) %}
+{% else %}
+{% set hook = 'output' if r.src is not defined else 'forward' if r.dest is defined else 'input' %}
+{% set zone = r.dest if hook == 'output' else r.src %}
+{% set chain = hook if zone == '*' else hook ~ '_' ~ zone %}
+{% set jump = r.dest if hook == 'forward' and r.dest != '*' else '' %}
+{% set _ = chains.setdefault(chain, []).append((name, r, jump)) %}
+{% endif %}
+{% endfor %}
+{% set forwardings = _nftables_forwardings | selectattr('src', 'in', zones) | selectattr('dest', 'in', zones) | list %}
+{# redirects with normalised attributes #}
+{% set redirects = [] %}
+{% for name, r in _nftables_redirects.items() if r.enabled | default(true) | bool %}
+{% if r.src | default(r.dest) not in zones or r.dest | default(r.src) not in zones %}
+{% set _ = skipped.append(name) %}
+{% else %}
+{% set addrs = [r.dest_ip | default([]), r.src_dip | default([]), r.src_ip | default([])] | flatten | list %}
+{% set _ = redirects.append({
+  'name': name,
+  'r': r,
+  'target': r.target | default('DNAT'),
+  'fam': 0 if not addrs else 6 if ':' in addrs[0] else 4,
+  'src_ip': [r.src_ip | default([])] | flatten | list,
+  'protos': [r.proto | default(['tcp', 'udp'])] | flatten | map('split') | flatten | unique | list,
+  'sdports': (r.src_dport | default('')) | string | split,
+  'dports': (r.dest_port | default(r.src_dport | default(''))) | string | split,
+  'reflection': [r.reflection_subnets | default([])] | flatten | list
+}) %}
+{% endif %}
+{% endfor %}
+{% set dnats = redirects | selectattr('target', 'eq', 'DNAT') | list %}
+{% set snats = redirects | selectattr('target', 'eq', 'SNAT') | list %}
+{# only zones that really do NAT get dstnat_/srcnat_ chains, like in fw4 #}
+{% set incchains = nftables_includes | selectattr('chain', 'defined') | map(attribute='chain') | list %}
+{% set dstzones = dnats | map(attribute='r.src') | list + dnats | selectattr('reflection') | map(attribute='r.dest') | list %}
+{% set srczones = snats | map(attribute='r.dest') | list + dnats | selectattr('reflection') | map(attribute='r.dest') | list %}
+{% for name, zone in zones.items() %}
+{% if 'dstnat_' ~ name in incchains %}{% set _ = dstzones.append(name) %}{% endif %}
+{% if 'srcnat_' ~ name in incchains or zone.masq | default(false) | bool or zone.masq6 | default(false) | bool %}{% set _ = srczones.append(name) %}{% endif %}
+{% endfor %}
+#!{{ nftables_binpath }} -f
+# {{ ansible_managed }}
+# Zone based ruleset, structured like OpenWrt's fw4
+{% if skipped %}
+#
+# Skipped, because a zone has neither devices nor subnets on this host:
+{% for name in skipped %}
+#   {{ name }}
+{% endfor %}
+{% endif %}
+
+# create + delete works no matter if the table already exists. The whole file
+# is one transaction, there is no moment without a firewall.
+table inet {{ nftables_table }}
+delete table inet {{ nftables_table }}
+{{ fw.includes('ruleset-pre') }}{# #}
+table inet {{ nftables_table }} {
+{% for name, set in _nftables_ipsets.items() %}
+	set {{ name }} {
+		type {{ 'ipv6_addr' if set.family == 'ipv6' else 'ipv4_addr' }}
+		flags interval
+		auto-merge
+{% if set.comment is defined %}
+		comment "{{ set.comment }}"
+{% endif %}
+{% if set.entries | default([]) %}
+		elements = { {{ [set.entries] | flatten | join(', ') }} }
+{% endif %}
+	}
+
+{% endfor %}
+{{ fw.includes('table-pre') }}{# #}
+	#
+	# Filter rules
+	#
+
+	chain input {
+		type filter hook input priority filter; policy {{ 'accept' if nftables_default_input == 'ACCEPT' else 'drop' }};
+
+		iif "lo" accept comment "Accept traffic from loopback"
+{% if nftables_management_enabled | bool %}
+{% set mgmt = [nftables_management_src] | flatten | list %}
+{% for fam in [4, 6] if fw.addr('saddr', mgmt, fam) %}
+		{{ fw.addr('saddr', mgmt, fam) }}tcp dport {{ nftables_management_port }} accept comment "Ansible management access"
+{% endfor %}
+{% endif %}
+{{ fw.includes('chain-pre', 'input') }}{# #}
+		ct state vmap { established : accept, related : accept } comment "Handle inbound flows"
+{% if nftables_default_drop_invalid | bool %}
+		meta l4proto != ipv6-icmp ct state invalid drop comment "Drop invalid packets, ICMPv6 is up to the rules"
+{% endif %}
+{% if nftables_default_synflood_protect | bool %}
+		tcp flags & (fin | syn | rst | ack) == syn jump syn_flood comment "Rate limit TCP syn packets"
+{% endif %}
+{% for name, r, jump in chains.input | default([]) %}
+{{ fw.traffic(name, r, jump) }}{# #}
+{% endfor %}
+{% for name, zone in zones.items() %}
+{{ fw.zonelines(zone, false, 'jump input_' ~ name ~ ' comment "Handle ' ~ name ~ ' input traffic"') }}{# #}
+{% endfor %}
+{{ fw.includes('chain-post', 'input') }}{# #}
+{% if nftables_default_input == 'REJECT' %}
+		jump handle_reject
+{% endif %}
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy {{ 'accept' if nftables_default_forward == 'ACCEPT' else 'drop' }};
+
+{{ fw.includes('chain-pre', 'forward') }}{# #}
+		ct state vmap { established : accept, related : accept } comment "Handle forwarded flows"
+{% if nftables_default_drop_invalid | bool %}
+		meta l4proto != ipv6-icmp ct state invalid drop comment "Drop invalid packets, ICMPv6 is up to the rules"
+{% endif %}
+{% for name, r, jump in chains.forward | default([]) %}
+{{ fw.traffic(name, r, jump) }}{# #}
+{% endfor %}
+{% for name, zone in zones.items() %}
+{{ fw.zonelines(zone, false, 'jump forward_' ~ name ~ ' comment "Handle ' ~ name ~ ' forward traffic"') }}{# #}
+{% endfor %}
+{{ fw.includes('chain-post', 'forward') }}{# #}
+{% if nftables_default_forward == 'REJECT' %}
+		jump handle_reject
+{% endif %}
+	}
+
+	chain output {
+		type filter hook output priority filter; policy {{ 'accept' if nftables_default_output == 'ACCEPT' else 'drop' }};
+
+		oif "lo" accept comment "Accept traffic towards loopback"
+{{ fw.includes('chain-pre', 'output') }}{# #}
+		ct state vmap { established : accept, related : accept } comment "Handle outbound flows"
+{% if nftables_default_drop_invalid | bool %}
+		meta l4proto != ipv6-icmp ct state invalid drop comment "Drop invalid packets, ICMPv6 is up to the rules"
+{% endif %}
+{% for name, r, jump in chains.output | default([]) %}
+{{ fw.traffic(name, r, jump) }}{# #}
+{% endfor %}
+{% for name, zone in zones.items() %}
+{{ fw.zonelines(zone, true, 'jump output_' ~ name ~ ' comment "Handle ' ~ name ~ ' output traffic"') }}{# #}
+{% endfor %}
+{{ fw.includes('chain-post', 'output') }}{# #}
+{% if nftables_default_output == 'REJECT' %}
+		jump handle_reject
+{% endif %}
+	}
+
+	chain handle_reject {
+		meta l4proto tcp reject with {{ 'tcp reset' if nftables_default_tcp_reject_code == 'tcp-reset' else 'icmpx type ' ~ nftables_default_tcp_reject_code }} comment "Reject TCP traffic"
+		reject with icmpx type {{ nftables_default_any_reject_code }} comment "Reject any other traffic"
+	}
+{% if nftables_default_synflood_protect | bool %}
+
+	chain syn_flood {
+		{{ fw.limit(nftables_default_synflood_rate, nftables_default_synflood_burst) }}return comment "Accept SYN packets below rate limit"
+		drop comment "Drop excess packets"
+	}
+{% endif %}
+{% for name, zone in zones.items() %}
+{% set log = zone.log | default(false) | bool %}
+{% set count = 'counter ' if zone.counter | default(false) | bool else '' %}
+{% set used = [zone.forward, zone.output] %}
+{% for f in forwardings if f.dest == name %}{% set _ = used.append('ACCEPT') %}{% endfor %}
+{% for d in dnats if d.r.dest | default('') == name %}{% set _ = used.append('ACCEPT') %}{% endfor %}
+{% for items in chains.values() %}{% for item in items if item[2] == name %}{% set _ = used.append(item[1].target) %}{% endfor %}{% endfor %}
+
+	# ---- zone {{ name }} ----
+
+	chain input_{{ name }} {
+{{ fw.includes('chain-pre', 'input_' ~ name) }}{# #}
+{% for rname, r, jump in chains['input_' ~ name] | default([]) %}
+{{ fw.traffic(rname, r, jump) }}{# #}
+{% endfor %}
+{% for d in dnats if d.r.src == name and d.r.dest_ip is not defined %}
+		ct status dnat {{ fw.l4(d.protos, [], d.dports) }}accept comment "{{ d.name }}"
+{% endfor %}
+{{ fw.includes('chain-post', 'input_' ~ name) }}{# #}
+		jump {{ zone.input | lower }}_from_{{ name }}
+	}
+
+	chain output_{{ name }} {
+{{ fw.includes('chain-pre', 'output_' ~ name) }}{# #}
+{% for rname, r, jump in chains['output_' ~ name] | default([]) %}
+{{ fw.traffic(rname, r, jump) }}{# #}
+{% endfor %}
+{{ fw.includes('chain-post', 'output_' ~ name) }}{# #}
+		jump {{ zone.output | lower }}_to_{{ name }}
+	}
+
+	chain forward_{{ name }} {
+{{ fw.includes('chain-pre', 'forward_' ~ name) }}{# #}
+{% for rname, r, jump in chains['forward_' ~ name] | default([]) %}
+{{ fw.traffic(rname, r, jump) }}{# #}
+{% endfor %}
+{% for f in forwardings if f.src == name and f.enabled | default(true) | bool %}
+		{{ 'meta nfproto ' ~ f.family ~ ' ' if f.family | default('any') != 'any' }}jump accept_to_{{ f.dest }} comment "Accept {{ name }} to {{ f.dest }} forwarding"
+{% endfor %}
+{% for d in dnats if d.r.dest_ip is defined and (d.r.src == name or (d.reflection and d.r.dest == name)) %}
+		ct status dnat {{ fw.addr('daddr', [d.r.dest_ip], d.fam) }}{{ fw.l4(d.protos, [], d.dports) }}jump accept_to_{{ d.r.dest }} comment "{{ d.name }}"
+{% endfor %}
+{% if zone.accept_dnat | default(false) | bool %}
+		ct status dnat accept comment "Accept port forwards of other tables, e.g. containers"
+{% endif %}
+{{ fw.includes('chain-post', 'forward_' ~ name) }}{# #}
+		jump {{ zone.forward | lower }}_to_{{ name }}
+{% if nftables_default_forward != 'ACCEPT' and log %}
+		{{ fw.loglimit() }}log prefix "{{ nftables_default_forward | lower }} {{ name }} forward: "
+{% endif %}
+	}
+
+	chain {{ zone.input | lower }}_from_{{ name }} {
+{% if zone.input != 'ACCEPT' and log %}
+{{ fw.zonelines(zone, false, fw.loglimit() ~ 'log prefix "' ~ (zone.input | lower) ~ ' ' ~ name ~ ' in: "') }}{# #}
+{% endif %}
+{{ fw.zonelines(zone, false, count ~ fw.verdict(zone.input)) }}{# #}
+	}
+{% for v in used | unique | sort %}
+
+	chain {{ v | lower }}_to_{{ name }} {
+{% if v == 'ACCEPT' and (zone.masq6 | default(false) | bool or (zone.masq | default(false) | bool and not nftables_default_drop_invalid | bool)) %}
+{{ fw.zonelines(zone, true, 'ct state invalid drop comment "Prevent NAT leakage"') }}{# #}
+{% endif %}
+{% if v != 'ACCEPT' and log %}
+{{ fw.zonelines(zone, true, fw.loglimit() ~ 'log prefix "' ~ (v | lower) ~ ' ' ~ name ~ ' out: "') }}{# #}
+{% endif %}
+{{ fw.zonelines(zone, true, count ~ fw.verdict(v)) }}{# #}
+	}
+{% endfor %}
+{% endfor %}
+
+	#
+	# NAT rules
+	#
+
+	chain dstnat {
+		type nat hook prerouting priority dstnat; policy accept;
+{{ fw.includes('chain-pre', 'dstnat') }}{# #}
+{% for name, zone in zones.items() if name in dstzones %}
+{{ fw.zonelines(zone, false, 'jump dstnat_' ~ name ~ ' comment "Handle ' ~ name ~ ' dstnat traffic"') }}{# #}
+{% endfor %}
+{{ fw.includes('chain-post', 'dstnat') }}{# #}
+	}
+
+	chain srcnat {
+		type nat hook postrouting priority srcnat; policy accept;
+{{ fw.includes('chain-pre', 'srcnat') }}{# #}
+{% for name, zone in zones.items() if name in srczones %}
+{{ fw.zonelines(zone, true, 'jump srcnat_' ~ name ~ ' comment "Handle ' ~ name ~ ' srcnat traffic"') }}{# #}
+{% endfor %}
+{{ fw.includes('chain-post', 'srcnat') }}{# #}
+	}
+{% for name, zone in zones.items() %}
+{% set mine = [] %}
+{% for d in dnats if d.r.src == name %}{% set _ = mine.append((d, false)) %}{% endfor %}
+{% for d in dnats if d.reflection and d.r.dest == name %}{% set _ = mine.append((d, true)) %}{% endfor %}
+{% if name in dstzones %}
+
+	chain dstnat_{{ name }} {
+{{ fw.includes('chain-pre', 'dstnat_' ~ name) }}{# #}
+{% for d, reflect in mine %}
+{% for proto in d.protos %}
+{% set saddr = d.reflection if reflect else d.src_ip %}
+{# without src_dip only packets addressed to this host are redirected #}
+{% set daddr = fw.addr('daddr', [d.r.src_dip], d.fam) if d.r.src_dip is defined else 'fib daddr type local ' %}
+{% set l3 = 'ip6' if d.fam == 6 else 'ip' %}
+{% set port = ':' ~ (d.r.dest_port | string | replace(':', '-')) if d.r.dest_port is defined else '' %}
+		{%+ if d.fam and not saddr and d.r.src_dip is not defined %}meta nfproto ipv{{ d.fam }} {% endif %}{{ fw.addr('saddr', saddr, d.fam) if saddr }}{{ daddr }}{{ fw.l4([proto], [], d.sdports) }}{{ 'counter ' if d.r.counter | default(false) | bool }}{% if d.r.dest_ip is defined %}dnat {{ l3 }} to {{ '[' ~ d.r.dest_ip ~ ']' if d.fam == 6 and port else d.r.dest_ip }}{{ port }}{% else %}redirect to {{ port }}{% endif %} comment "{{ d.name }}{{ ' (reflection)' if reflect }}"
+{% endfor %}
+{% endfor %}
+{{ fw.includes('chain-post', 'dstnat_' ~ name) }}{# #}
+	}
+{% endif %}
+{% if name in srczones %}
+
+	chain srcnat_{{ name }} {
+{{ fw.includes('chain-pre', 'srcnat_' ~ name) }}{# #}
+{% for s in snats if s.r.dest == name %}
+{% set daddr = [s.r.dest_ip | default([])] | flatten | list %}
+		{{ fw.addr('saddr', s.src_ip, s.fam) }}{{ fw.addr('daddr', daddr, s.fam) if daddr }}{{ fw.l4(s.protos if s.r.proto is defined or s.r.dest_port is defined else [], [], (s.r.dest_port | default('')) | string | split) }}{{ 'counter ' if s.r.counter | default(false) | bool }}snat {{ 'ip6' if s.fam == 6 else 'ip' }} to {{ s.r.src_dip }} comment "{{ s.name }}"
+{% endfor %}
+{% for d in dnats if d.reflection and d.r.dest == name %}
+		{{ fw.addr('saddr', d.reflection, d.fam) }}{{ fw.addr('daddr', [d.r.dest_ip], d.fam) }}ct original {{ 'ip6' if d.fam == 6 else 'ip' }} daddr {{ d.r.src_dip }} {{ fw.l4(d.protos, [], d.dports) }}masquerade comment "{{ d.name }} (reflection)"
+{% endfor %}
+{% for fam in ([4] if zone.masq | default(false) | bool else []) + ([6] if zone.masq6 | default(false) | bool else []) %}
+{% set msrc = [zone.masq_src | default([])] | flatten | list %}
+{% set mdst = [zone.masq_dest | default([])] | flatten | list %}
+		meta nfproto ipv{{ fam }} {{ fw.addr('saddr', msrc, fam) }}{{ fw.addr('daddr', mdst, fam) }}masquerade comment "Masquerade IPv{{ fam }} {{ name }} traffic"
+{% endfor %}
+{{ fw.includes('chain-post', 'srcnat_' ~ name) }}{# #}
+	}
+{% endif %}
+{% endfor %}
+
+	#
+	# Mangle rules
+	#
+
+	chain mangle_forward {
+		type filter hook forward priority mangle; policy accept;
+{{ fw.includes('chain-pre', 'mangle_forward') }}{# #}
+{% for name, zone in zones.items() if zone.mtu_fix | default(false) | bool %}
+{{ fw.zonelines(zone, false, 'tcp flags & (fin | syn | rst) == syn tcp option maxseg size set rt mtu comment "Zone ' ~ name ~ ' ingress MTU fixing"') }}{# #}
+{{ fw.zonelines(zone, true, 'tcp flags & (fin | syn | rst) == syn tcp option maxseg size set rt mtu comment "Zone ' ~ name ~ ' egress MTU fixing"') }}{# #}
+{% endfor %}
+{{ fw.includes('chain-post', 'mangle_forward') }}{# #}
+	}
+{{ fw.includes('table-post') }}{# #}
+}
+{{ fw.includes('ruleset-post') }}{# #}

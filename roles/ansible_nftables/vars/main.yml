@@ -1,2 +1,118 @@
 ---
-# vars file for ansible_nftables
+_nftables_active: "{{ nftables_pathconfig }}/{{ nftables_table }}.nft"
+_nftables_candidate: "{{ nftables_pathconfig }}/{{ nftables_table }}.candidate"
+_nftables_safeapply: "{{ nftables_pathconfig }}/mmn-safe-apply.sh"
+
+_nftables_verdicts: ["ACCEPT", "REJECT", "DROP"]
+
+# Attributes are checked against these lists: a typo such as "dst_port" must
+# never end up as a rule that is wider than intended.
+_nftables_zone_keys:
+  - "input"
+  - "forward"
+  - "output"
+  - "devices"
+  - "subnets"
+  - "log"
+  - "counter"
+  - "masq"
+  - "masq6"
+  - "masq_src"
+  - "masq_dest"
+  - "mtu_fix"
+  - "accept_dnat"
+  - "disabled"
+_nftables_rule_keys:
+  - "enabled"
+  - "family"
+  - "src"
+  - "dest"
+  - "src_ip"
+  - "dest_ip"
+  - "src_port"
+  - "dest_port"
+  - "src_mac"
+  - "proto"
+  - "icmp_type"
+  - "ipset"
+  - "limit"
+  - "limit_burst"
+  - "log"
+  - "counter"
+  - "extra"
+  - "target"
+_nftables_forwarding_keys: ["name", "src", "dest", "family", "enabled"]
+_nftables_redirect_keys:
+  - "enabled"
+  - "target"
+  - "src"
+  - "dest"
+  - "src_ip"
+  - "src_dip"
+  - "src_dport"
+  - "dest_ip"
+  - "dest_port"
+  - "proto"
+  - "reflection_subnets"
+  - "counter"
+_nftables_ipset_keys: ["family", "entries", "comment"]
+_nftables_include_keys: ["name", "position", "chain", "content", "path"]
+_nftables_include_positions:
+  - "ruleset-pre"
+  - "ruleset-post"
+  - "table-pre"
+  - "table-post"
+  - "chain-pre"
+  - "chain-post"
+
+_nftables_protocols:
+  - "any"
+  - "all"
+  - "tcp"
+  - "udp"
+  - "udplite"
+  - "sctp"
+  - "dccp"
+  - "icmp"
+  - "igmp"
+  - "esp"
+  - "ah"
+  - "gre"
+  - "ospf"
+  - "vrrp"
+  - "ipip"
+  - "ipv6"
+_nftables_port_protocols: ["tcp", "udp", "udplite", "sctp", "dccp"]
+
+_nftables_re_addr: '^!?\s*[0-9a-fA-F:.]+(/[0-9]{1,3}|-[0-9a-fA-F:.]+)?$'
+_nftables_re_port: '^!?([0-9]{1,5}([-:][0-9]{1,5})?|[a-z][a-z0-9-]*)$'
+_nftables_re_ident: '^[A-Za-z][A-Za-z0-9_]{0,31}$'
+_nftables_re_device: '^[A-Za-z0-9_.:@-]{1,15}\*?$'
+_nftables_re_name: '^[^"\\\n]{1,100}$'
+_nftables_re_limit: '^[0-9]+/(s|sec|second|m|min|minute|h|hour|d|day)$'
+
+# UCI / iptables spelling -> nft spelling
+_nftables_icmp6_types:
+  "neighbour-solicitation": "nd-neighbor-solicit"
+  "neighbour-advertisement": "nd-neighbor-advert"
+  "router-solicitation": "nd-router-solicit"
+  "router-advertisement": "nd-router-advert"
+  "redirect": "nd-redirect"
+
+# Variables of the former, mode based version of this role
+_nftables_legacy_vars:
+  - "nftablesmode"
+  - "nftablespolicy"
+  - "nftableslogging"
+  - "nftablesopenhost"
+  - "nftablesopengroup"
+  - "nftables_masks"
+  - "nftables_dnat"
+  - "nftables_forward"
+  - "nftables_allow_inbound"
+_nftables_legacy_defined: >-
+  {{ query('ansible.builtin.varnames', '^(' ~ (_nftables_legacy_vars | join('|')) ~ ')$') | select | list }}
+_nftables_is_configured: >-
+  {{ nftables_zoneshost is defined or nftables_zonesgroup is defined
+  or nftables_ruleshost is defined or nftables_rulesgroup is defined }}
+_nftables_groups: "{{ ['all'] + (group_names | sort) }}"

@@ -1,0 +1,126 @@
+{# ---- helpers: everything returns text without a trailing newline ---- #}
+
+{# nft set or single value #}
+{% macro nftset(items) -%}
+{{ items[0] if items | length == 1 else '{ ' ~ (items | join(', ')) ~ ' }' }}
+{%- endmacro %}
+
+{# interface names, quoted #}
+{% macro devset(devices) -%}
+{{ nftset(devices | map('regex_replace', '^(.*)$', '"\\1"') | list) }}
+{%- endmacro %}
+
+{# "ip saddr ... ip saddr != ..." for one address family (4 or 6) #}
+{% macro addr(direction, addrs, fam) -%}
+{% set mine = (addrs | select('search', ':') if fam == 6 else addrs | reject('search', ':')) | map('replace', ' ', '') | list -%}
+{% set pos = mine | reject('match', '!') | list -%}
+{% set neg = mine | select('match', '!') | map('regex_replace', '^!', '') | list -%}
+{% set l3 = 'ip6' if fam == 6 else 'ip' -%}
+{% if pos %}{{ l3 }} {{ direction }} {{ nftset(pos) }} {% endif -%}
+{% if neg %}{{ l3 }} {{ direction }} != {{ nftset(neg) }} {% endif -%}
+{%- endmacro %}
+
+{# "tcp dport 22 " / "meta l4proto { tcp, udp } th dport 53 " #}
+{% macro l4(protos, sports, dports) -%}
+{% if protos and not (sports or dports) -%}
+meta l4proto {{ nftset(protos) }} {% elif sports or dports -%}
+{% set prefix = protos[0] if protos | length == 1 else 'th' -%}
+{% if protos | length > 1 %}meta l4proto {{ nftset(protos) }} {% endif -%}
+{% for direction, ports in [('sport', sports), ('dport', dports)] -%}
+{% set norm = ports | map('regex_replace', '^(!?[0-9]+):', '\\1-') | list -%}
+{% set pos = norm | reject('match', '!') | list -%}
+{% set neg = norm | select('match', '!') | map('regex_replace', '^!', '') | list -%}
+{% if pos %}{{ prefix }} {{ direction }} {{ nftset(pos) }} {% endif -%}
+{% if neg %}{{ prefix }} {{ direction }} != {{ nftset(neg) }} {% endif -%}
+{% endfor -%}
+{% endif -%}
+{%- endmacro %}
+
+{# 25/sec -> limit rate 25/second #}
+{% macro limit(rate, burst='') -%}
+{% set unit = {'s': 'second', 'm': 'minute', 'h': 'hour', 'd': 'day'}[(rate | string).split('/')[1][0]] -%}
+limit rate {{ (rate | string).split('/')[0] }}/{{ unit }} {% if burst %}burst {{ burst }} packets {% endif -%}
+{%- endmacro %}
+
+{% macro loglimit() -%}
+{% if nftables_log_limit %}{{ limit(nftables_log_limit) }}{% endif -%}
+{%- endmacro %}
+
+{% macro verdict(target) -%}
+{{ 'jump handle_reject' if target | lower == 'reject' else target | lower }}
+{%- endmacro %}
+
+{# user supplied snippets #}
+{% macro includes(position, chain='') %}
+{% for inc in nftables_includes if inc.position == position and (not chain or inc.chain == chain) %}
+		# include: {{ inc.name | default('unnamed') }}
+{% if inc.path is defined %}
+		include "{{ inc.path }}"
+{% else %}
+{{ inc.content | trim | indent(16, first=true) }}
+{% endif %}
+{% endfor %}
+{% endmacro %}
+
+{# one line per way a packet can belong to a zone, followed by the given action #}
+{% macro zonelines(zone, egress, action) %}
+{% set devices = [zone.devices | default([])] | flatten | unique | list %}
+{% set plain = devices | reject('search', '\\*$') | list %}
+{% set subnets = [zone.subnets | default([])] | flatten | list %}
+{% set matches = ([plain] if plain else []) + (devices | select('search', '\\*$') | map('regex_replace', '^(.*)$', '\\1') | map('split') | list) %}
+{% for dev in (matches or [[]]) %}
+{% for fam in ([4, 6] if subnets else [0]) %}
+{% set net = addr('daddr' if egress else 'saddr', subnets, fam) if fam else '' %}
+{% if not subnets or net %}
+		{%+ if dev %}{{ 'oifname' if egress else 'iifname' }} {{ devset(dev) }} {% endif %}{{ net }}{{ action }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% endmacro %}
+
+{# traffic rule. jump: zone name if the verdict depends on the outgoing zone #}
+{% macro traffic(name, r, jump='') %}
+{% set src = [r.src_ip | default([])] | flatten | list %}
+{% set dst = [r.dest_ip | default([])] | flatten | list %}
+{% set sports = [r.src_port | default([])] | flatten | map('string') | map('split') | flatten | list %}
+{% set dports = [r.dest_port | default([])] | flatten | map('string') | map('split') | flatten | list %}
+{% set protos = [r.proto | default(['tcp', 'udp'])] | flatten | map('split') | flatten | unique | list %}
+{% set protos = [] if 'any' in protos or 'all' in protos else protos %}
+{% set family = {'ipv4': 4, 'ipv6': 6}[r.family | default('any')] | default(0) %}
+{% set macs = [r.src_mac | default([])] | flatten | list %}
+{% set setname = (r.ipset | default('')) | regex_replace('^!|\\s.*$', '') %}
+{% set ns = namespace(fams=[4, 6]) %}
+{% for list in [src, dst] if list %}
+{% set present = ([4] if list | reject('search', ':') | list else []) + ([6] if list | select('search', ':') | list else []) %}
+{% set ns.fams = ns.fams | intersect(present) %}
+{% endfor %}
+{% if setname %}
+{% set ns.fams = ns.fams | intersect([6 if _nftables_ipsets[setname].family == 'ipv6' else 4]) %}
+{% endif %}
+{% if family %}
+{% set ns.fams = ns.fams | intersect([family]) %}
+{% endif %}
+{# without anything family specific a single dual stack rule is enough #}
+{% set dual = not (src or dst or setname or family or r.icmp_type is defined) %}
+{% for fam in ([0] if dual else ns.fams | sort) %}
+{% set l4protos = protos | map('regex_replace', '^icmp$', 'ipv6-icmp' if fam == 6 else 'icmp') | list %}
+{% set l4protos = l4protos + (['ipv6-icmp'] if fam == 0 and 'icmp' in protos else []) %}
+{% set match %}
+{% if fam and not (src or dst) and not setname %}meta nfproto ipv{{ fam }} {% endif -%}
+{{ addr('saddr', src, fam) if src }}{{ addr('daddr', dst, fam) if dst -}}
+{% if macs %}ether saddr {{ nftset(macs) }} {% endif -%}
+{% if setname %}{{ 'ip6' if fam == 6 else 'ip' }} {{ 'daddr' if r.ipset is search(' dest$') else 'saddr' }} {{ '!= ' if r.ipset is match('!') }}@{{ setname }} {% endif -%}
+{% if r.icmp_type is defined -%}
+{% set types = [r.icmp_type] | flatten | map('string') | list -%}
+{% set mapped = [] -%}
+{% for t in types %}{{ '' if mapped.append(_nftables_icmp6_types[t] | default(t) if fam == 6 else t) }}{% endfor -%}
+{{ 'icmpv6' if fam == 6 else 'icmp' }} type {{ nftset(mapped | unique | list) }} {% else -%}
+{{ l4(l4protos, sports, dports) }}{% endif -%}
+{% if r.extra is defined %}{{ r.extra }} {% endif -%}
+{% endset %}
+{% if r.log | default(false) | bool %}
+		{{ match | trim }}{{ ' ' if match | trim }}{{ loglimit() }}log prefix "{{ name }}: "
+{% endif %}
+		{{ match | trim }}{{ ' ' if match | trim }}{% if r.limit is defined %}{{ limit(r.limit, r.limit_burst | default('')) }}{% endif %}{% if r.counter | default(false) | bool %}counter {% endif %}{{ 'jump ' ~ (r.target | lower) ~ '_to_' ~ jump if jump else verdict(r.target) }} comment "{{ name }}"
+{% endfor %}
+{% endmacro %}

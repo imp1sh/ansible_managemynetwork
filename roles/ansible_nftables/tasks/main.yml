@@ -1,41 +1,52 @@
-# import OS variables
-- name: include OS vars
-  include_vars: "{{ ansible_os_family }}.yml"
+---
+- name: "MMN nftables - Refuse to run with variables of the old role version only"
+  ansible.builtin.assert:
+    that:
+      - _nftables_legacy_defined | length == 0 or _nftables_is_configured
+    fail_msg: >-
+      {{ _nftables_legacy_defined | join(', ') }} belong to the former mode based version of this role and are not
+      supported anymore. See "Migration" in the README of ansible_nftables.
+    quiet: true
 
-# Configuration Sanity checks
-- name: Include checks
-  import_tasks: checks.yml
+- name: "MMN nftables - Is any zone or rule defined?"
+  when: _nftables_is_configured
+  block:
+    - name: "MMN nftables - Setting OS variables"
+      ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
+      vars:
+        params:
+          files:
+            - "{{ ansible_facts['distribution'] }}.yml"
+            - "{{ ansible_facts['os_family'] }}.yml"
+            - "default.yml"
+          paths:
+            - "{{ role_path }}/vars"
 
-# Assemble group based firewall rules
-- name: merge group firewall rules from different groups
-  import_tasks: merge.yml
+    - name: "MMN nftables - Warn about unknown distribution"
+      ansible.builtin.debug:
+        msg: >-
+          {{ ansible_facts['distribution'] }} is not known to this role, vars/default.yml is used. Make sure that the
+          nftables service loads {{ nftables_mainconf }} at boot, otherwise the host has no firewall after a reboot.
+      when: ansible_facts['os_family'] not in ['Debian', 'RedHat', 'Alpine', 'Archlinux', 'Suse', 'OpenWrt']
 
-# Remove conflicting software
-- name: Remove conflicting Software
-  import_tasks: removeconflicting.yml
+    - name: "MMN nftables - Merge default, group and host variables"
+      ansible.builtin.include_tasks: 01merge.yml
 
-# Install nftables
-- name: Install nftables
-  import_tasks: installnftables.yml
+    - name: "MMN nftables - Run input checks"
+      ansible.builtin.include_tasks: checks.yml
 
-    # currently no os specific parts on Alpine and Debian
-    #- name: Include alpine dependant
-    #  import_tasks: alpine.yml
-    #  when: ansible_facts['os_family'] == 'Alpine'
-    #- name: Include debian dependant
-    #  import_tasks: debian.yml
-    #  when: ansible_facts['os_family'] == 'Debian'
-- name: Include RedHat dependant
-  import_tasks: redhat.yml
-  when: ansible_facts['os_family'] == 'RedHat'
+    - name: "MMN nftables - Install packages"
+      ansible.builtin.include_tasks: 02install.yml
 
-# setup rules (main part)
-- name: Install nftables rules
-  import_tasks: installrules.yml
+    - name: "MMN nftables - Deploy ruleset"
+      ansible.builtin.include_tasks: 03deploy.yml
 
-# Activate nftables itself
-- name: Enable nftables service
-  service:
-    name: "{{ servicename_nftables }}"
-    state: started
-    enabled: yes
+    - name: "MMN nftables - Handle services"
+      ansible.builtin.include_tasks: 05service.yml
+
+- name: "MMN nftables - Fail status feedback"
+  ansible.builtin.debug:
+    msg: >-
+      The role nftables did not run on host {{ inventory_hostname }} because none of nftables_zoneshost,
+      nftables_zonesgroup, nftables_ruleshost and nftables_rulesgroup is set.
+  when: not _nftables_is_configured

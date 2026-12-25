@@ -1,0 +1,7 @@
+---
+nftables_ruleshost:
+  "HTTPS":
+    src: "*"
+    proto: "tcp"
+    dest_port: 443
+    target: "ACCEPT"

@@ -1,5 +1,285 @@
 ---
-# defaults file for ansible_nftables
-templatename_rules_firewall: "firewall.nft.j2"
-templatename_rules_workstation: "workstation.nft.j2"
-templatename_rules_server: "server.nft.j2"
+# Name of the nftables table (family inet) this role owns. Nothing outside of
+# this table is ever touched, so fail2ban, podman, docker, libvirt etc. can
+# keep their own tables.
+nftables_table: "mmn"
+
+# Global policies, used for traffic that does not belong to any zone.
+# ACCEPT, REJECT or DROP
+nftables_default_input: "REJECT"
+nftables_default_forward: "REJECT"
+nftables_default_output: "ACCEPT"
+# ICMPv6 is exempt, because connection tracking considers several types invalid
+# that must not be dropped according to RFC 4890.
+nftables_default_drop_invalid: true
+nftables_default_tcp_reject_code: "tcp-reset"
+nftables_default_any_reject_code: "port-unreachable"
+# The limit is global for all new TCP connections to this host. Raise the rate
+# before enabling it on a busy server.
+nftables_default_synflood_protect: false
+nftables_default_synflood_rate: "25/second"
+nftables_default_synflood_burst: 50
+
+# Rate limit for all log statements. Set to "" to log every packet.
+nftables_log_limit: "10/minute"
+
+# SSH access for Ansible, accepted before any other rule. There is no default
+# for the source addresses: the role stops if nftables_management_src is empty.
+# Set nftables_management_enabled to false if your own rules cover SSH.
+nftables_management_enabled: true
+nftables_management_port: "{{ ansible_port | default(22) }}"
+nftables_management_src: []
+
+# Seconds until a new ruleset is rolled back if Ansible can not reconnect.
+nftables_rollback_timeout: 60
+
+# Stop and disable firewalld / ufw if they are present. Which services that are
+# depends on the distribution, like packages and paths. See vars/.
+nftables_disable_conflicting: true
+
+# Raw nftables snippets, see README
+nftables_includes: []
+
+nftables_setdefaultzones: true
+nftables_setdefaultrules: true
+
+# A zone is only rendered once it has devices or subnets.
+nftables_zonesdefault:
+  WAN:
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+    log: true
+    masq: true
+    mtu_fix: true
+  NEIGHBOURS:
+    input: "REJECT"
+    forward: "ACCEPT"
+    output: "ACCEPT"
+    log: true
+  GUESTS:
+    input: "REJECT"
+    forward: "ACCEPT"
+    output: "ACCEPT"
+    log: true
+  LAN:
+    input: "ACCEPT"
+    forward: "ACCEPT"
+    output: "ACCEPT"
+    log: true
+  DMZ:
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+    log: true
+  MGMT:
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+    log: true
+
+nftables_forwardingsdefault:
+  - src: "LAN"
+    dest: "WAN"
+
+nftables_rulesdefault:
+  "Allow DHCPv4 client":
+    family: "ipv4"
+    src: "*"
+    proto: "udp"
+    dest_port: 68
+    target: "ACCEPT"
+  "Allow DHCPv6 client":
+    family: "ipv6"
+    src: "*"
+    src_ip: "fe80::/10"
+    proto: "udp"
+    dest_port: 546
+    target: "ACCEPT"
+  "Allow ping":
+    family: "ipv4"
+    src: "*"
+    proto: "icmp"
+    icmp_type: "echo-request"
+    limit: "1000/second"
+    target: "ACCEPT"
+  "Allow IGMP":
+    family: "ipv4"
+    src: "*"
+    proto: "igmp"
+    target: "ACCEPT"
+  # ICMPv6 according to RFC 4890. Section 4.4: traffic to this host
+  "Allow ICMPv6 input":
+    family: "ipv6"
+    src: "*"
+    proto: "icmp"
+    icmp_type:
+      - "destination-unreachable"
+      - "packet-too-big"
+      - "time-exceeded"
+      - "parameter-problem"
+      - "echo-request"
+      - "echo-reply"
+    limit: "1000/second"
+    target: "ACCEPT"
+  "Allow ICMPv6 neighbour discovery":
+    family: "ipv6"
+    src: "*"
+    proto: "icmp"
+    icmp_type:
+      - "router-solicitation"
+      - "router-advertisement"
+      - "neighbour-solicitation"
+      - "neighbour-advertisement"
+      - "ind-neighbor-solicit"
+      - "ind-neighbor-advert"
+    extra: "ip6 hoplimit 255"
+    target: "ACCEPT"
+  "Allow MLD":
+    family: "ipv6"
+    src: "*"
+    src_ip: "fe80::/10"
+    proto: "icmp"
+    icmp_type:
+      - "mld-listener-query"
+      - "mld-listener-report"
+      - "mld-listener-done"
+      - "mld2-listener-report"
+    target: "ACCEPT"
+  # Secure neighbour discovery, certificate path solicitation and advertisement
+  "Allow ICMPv6 SEND":
+    family: "ipv6"
+    src: "*"
+    proto: "icmp"
+    icmp_type:
+      - "148"
+      - "149"
+    extra: "ip6 hoplimit 255"
+    target: "ACCEPT"
+  "Allow ICMPv6 multicast router discovery":
+    family: "ipv6"
+    src: "*"
+    src_ip: "fe80::/10"
+    proto: "icmp"
+    icmp_type:
+      - "151"
+      - "152"
+      - "153"
+    extra: "ip6 hoplimit 1"
+    target: "ACCEPT"
+  # 4.4.4, the RFC demands a decision: hosts and routers do not need them
+  "Drop ICMPv6 redirect and node information input":
+    family: "ipv6"
+    src: "*"
+    proto: "icmp"
+    icmp_type:
+      - "redirect"
+      - "139"
+      - "140"
+    target: "DROP"
+  "Drop ICMPv6 experimental and unassigned input":
+    family: "ipv6"
+    src: "*"
+    proto: "icmp"
+    icmp_type:
+      - "100"
+      - "101"
+      - "127"
+      - "154-255"
+    target: "DROP"
+  # Section 4.3: forwarded traffic
+  "Allow ICMPv6 forward":
+    family: "ipv6"
+    src: "*"
+    dest: "*"
+    proto: "icmp"
+    icmp_type:
+      - "destination-unreachable"
+      - "packet-too-big"
+      - "time-exceeded"
+      - "parameter-problem"
+      - "echo-request"
+      - "echo-reply"
+    limit: "1000/second"
+    target: "ACCEPT"
+  "Allow Mobile IPv6 forward":
+    family: "ipv6"
+    src: "*"
+    dest: "*"
+    proto: "icmp"
+    icmp_type:
+      - "144"
+      - "145"
+      - "146"
+      - "147"
+    limit: "1000/second"
+    target: "ACCEPT"
+  # Router renumbering, node information, experimental and extension types
+  "Drop ICMPv6 forward":
+    family: "ipv6"
+    src: "*"
+    dest: "*"
+    proto: "icmp"
+    icmp_type:
+      - "138"
+      - "139"
+      - "140"
+      - "100"
+      - "101"
+      - "127"
+      - "200"
+      - "201"
+      - "255"
+    target: "DROP"
+  "NEIGHBOURS DHCPv4 server":
+    family: "ipv4"
+    src: "NEIGHBOURS"
+    proto: "udp"
+    dest_port: 67
+    target: "ACCEPT"
+  "GUESTS DHCPv4 server":
+    family: "ipv4"
+    src: "GUESTS"
+    proto: "udp"
+    dest_port: 67
+    target: "ACCEPT"
+  "DMZ DHCPv4 server":
+    family: "ipv4"
+    src: "DMZ"
+    proto: "udp"
+    dest_port: 67
+    target: "ACCEPT"
+  "MGMT DHCPv4 server":
+    family: "ipv4"
+    src: "MGMT"
+    proto: "udp"
+    dest_port: 67
+    target: "ACCEPT"
+  "NEIGHBOURS DHCPv6 server":
+    family: "ipv6"
+    src: "NEIGHBOURS"
+    src_ip: "fe80::/10"
+    proto: "udp"
+    dest_port: 547
+    target: "ACCEPT"
+  "GUESTS DHCPv6 server":
+    family: "ipv6"
+    src: "GUESTS"
+    src_ip: "fe80::/10"
+    proto: "udp"
+    dest_port: 547
+    target: "ACCEPT"
+  "DMZ DHCPv6 server":
+    family: "ipv6"
+    src: "DMZ"
+    src_ip: "fe80::/10"
+    proto: "udp"
+    dest_port: 547
+    target: "ACCEPT"
+  "MGMT DHCPv6 server":
+    family: "ipv6"
+    src: "MGMT"
+    src_ip: "fe80::/10"
+    proto: "udp"
+    dest_port: 547
+    target: "ACCEPT"

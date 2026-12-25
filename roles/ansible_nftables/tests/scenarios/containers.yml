@@ -1,0 +1,33 @@
+---
+nftables_zoneshost:
+  WAN:
+    devices: "eth0"
+    accept_dnat: true
+  CONTAINERS:
+    devices: ["eth2*"]
+    input: "REJECT"
+    forward: "ACCEPT"
+    output: "ACCEPT"
+nftables_forwardingshost:
+  - src: "CONTAINERS"
+    dest: "WAN"
+nftables_rulesgroup:
+  all:
+    "Allow ping":
+      enabled: false
+    "Database":
+      src: "CONTAINERS"
+      proto: "tcp"
+      dest_port: 5432
+      target: "ACCEPT"
+nftables_ruleshost:
+  "Alternative HTTPS":
+    src: "WAN"
+    proto: "tcp"
+    dest_port: 8443
+    target: "ACCEPT"
+nftables_includes:
+  - name: "Close it again"
+    position: "chain-pre"
+    chain: "input_WAN"
+    content: "tcp dport 8443 drop"

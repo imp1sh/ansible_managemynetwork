@@ -1,3 +1,0 @@
----
-- name: reload nftables
-  command: "{{ binpath_nft }} -f {{ filepath_nftablesrules }}"

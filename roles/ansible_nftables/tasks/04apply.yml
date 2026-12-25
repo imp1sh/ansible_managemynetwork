@@ -1,0 +1,35 @@
+---
+- name: "MMN nftables - Load candidate ruleset with automatic rollback"
+  ansible.builtin.command:
+    argv:
+      - "sh"
+      - "{{ _nftables_safeapply }}"
+      - "apply"
+      - "{{ nftables_binpath }}"
+      - "{{ nftables_table }}"
+      - "{{ _nftables_candidate }}"
+      - "{{ _nftables_active }}"
+      - "{{ nftables_rollback_timeout | int }}"
+  changed_when: true
+
+# Established connections are always accepted, only a new one is a real test.
+- name: "MMN nftables - Drop current connection"
+  ansible.builtin.meta: reset_connection
+
+- name: "MMN nftables - Reconnect through the new ruleset"
+  ansible.builtin.wait_for_connection:
+    connect_timeout: 5
+    sleep: 2
+    timeout: "{{ (nftables_rollback_timeout | int) // 2 }}"
+
+- name: "MMN nftables - Confirm ruleset"
+  ansible.builtin.command:
+    argv:
+      - "sh"
+      - "{{ _nftables_safeapply }}"
+      - "confirm"
+      - "{{ nftables_binpath }}"
+      - "{{ nftables_table }}"
+      - "{{ _nftables_candidate }}"
+      - "{{ _nftables_active }}"
+  changed_when: true

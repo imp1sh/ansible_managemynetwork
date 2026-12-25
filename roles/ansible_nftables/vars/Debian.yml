@@ -1,10 +1,14 @@
 ---
-remove_conflicting:
-  - iptables
-  - ufw
-packagename_nftables: "nftables"
-filepath_nftablesrules: "/etc/nftables.conf"
-binpath_nft: "/usr/sbin/nft"
-ownername_nftablesrules: "root"
-groupname_nftablesrules: "root"
-servicename_nftables: "nftables"
+# Also used for Ubuntu and other derivatives
+nftables_packages:
+  - "nftables"
+nftables_servicename: "nftables"
+nftables_binpath: "/usr/sbin/nft"
+# The file nftables.service loads at boot
+nftables_mainconf: "/etc/nftables.conf"
+nftables_pathconfig: "/etc/nftables"
+nftables_fileowner: "root"
+nftables_filegroup: "root"
+nftables_conflicting_services:
+  - "ufw"
+  - "firewalld"

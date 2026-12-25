@@ -1,0 +1,79 @@
+---
+nftables_management_src: "203.0.113.2"
+nftables_ipsetshost:
+  blocked:
+    family: "ipv4"
+    entries: ["203.0.113.66", "198.51.100.0/24"]
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+  LAN:
+    devices: ["eth1"]
+  DMZ:
+    devices: ["eth2", "veth*"]
+nftables_ruleshost:
+  "WAN to LAN 443 from trusted":
+    src: "WAN"
+    dest: "LAN"
+    src_ip: ["203.0.113.2", "2001:db8:a::2"]
+    dest_ip: ["2001:db8:b::99"]
+    proto: "tcp"
+    dest_port: 443
+    target: "ACCEPT"
+  "WAN v6 only 8443":
+    family: "ipv6"
+    src: "WAN"
+    dest: "LAN"
+    proto: "tcp"
+    dest_port: 8443
+    target: "ACCEPT"
+  "WAN local 5432 from 10/8 only":
+    src: "WAN"
+    src_ip: "10.0.0.0/8"
+    proto: "tcp"
+    dest_port: 5432
+    target: "ACCEPT"
+  "DMZ local 5665":
+    src: "DMZ"
+    proto: "tcp"
+    dest_port: "5665 6000-6010"
+    log: true
+    target: "ACCEPT"
+  "Drop blocked":
+    src: "WAN"
+    ipset: "blocked"
+    proto: "any"
+    target: "DROP"
+nftables_redirectshost:
+  "Web":
+    src: "WAN"
+    src_dport: 801
+    dest: "LAN"
+    dest_ip: "172.16.33.16"
+    dest_port: 80
+    proto: "tcp"
+  "Web reflected":
+    src: "WAN"
+    src_dip: "203.0.113.1"
+    src_dport: 802
+    dest: "LAN"
+    dest_ip: "172.16.33.16"
+    dest_port: 80
+    proto: "tcp"
+    reflection_subnets: "172.16.33.0/24"
+  "Local redirect":
+    src: "LAN"
+    src_dport: 2222
+    dest_port: 22
+    proto: "tcp"
+  "v6 forward":
+    src: "WAN"
+    src_dport: 803
+    dest: "LAN"
+    dest_ip: "2001:db8:b::99"
+    dest_port: 80
+  "Fixed source":
+    target: "SNAT"
+    dest: "WAN"
+    src_ip: "172.16.33.99"
+    src_dip: "203.0.113.3"

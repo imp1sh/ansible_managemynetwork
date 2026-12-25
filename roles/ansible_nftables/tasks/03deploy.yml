@@ -1,0 +1,52 @@
+---
+- name: "MMN nftables - Make sure ruleset directory exists"
+  ansible.builtin.file:
+    path: "{{ nftables_pathconfig }}"
+    state: directory
+    owner: "{{ nftables_fileowner }}"
+    group: "{{ nftables_filegroup }}"
+    mode: "0700"
+
+- name: "MMN nftables - Deploy safe apply script"
+  ansible.builtin.copy:
+    src: "mmn-safe-apply.sh"
+    dest: "{{ _nftables_safeapply }}"
+    owner: "{{ nftables_fileowner }}"
+    group: "{{ nftables_filegroup }}"
+    mode: "0700"
+
+- name: "MMN nftables - Render candidate ruleset"
+  ansible.builtin.template:
+    src: "ruleset.nft.j2"
+    dest: "{{ _nftables_candidate }}"
+    owner: "{{ nftables_fileowner }}"
+    group: "{{ nftables_filegroup }}"
+    mode: "0600"
+    lstrip_blocks: true
+    validate: "{{ nftables_binpath }} -c -f %s"
+
+- name: "MMN nftables - Compare candidate with active ruleset"
+  ansible.builtin.stat:
+    path: "{{ rulesetfile }}"
+  loop:
+    - "{{ _nftables_candidate }}"
+    - "{{ _nftables_active }}"
+  loop_control:
+    loop_var: rulesetfile
+  register: _nftables_files
+
+- name: "MMN nftables - Check if the table is loaded"
+  ansible.builtin.command:
+    cmd: "{{ nftables_binpath }} list table inet {{ nftables_table }}"
+  register: _nftables_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "MMN nftables - Apply ruleset"
+  ansible.builtin.include_tasks: 04apply.yml
+  when:
+    - not ansible_check_mode
+    - >-
+      (_nftables_files.results | map(attribute='stat.checksum', default='missing') | unique | length) > 1
+      or _nftables_live.rc != 0

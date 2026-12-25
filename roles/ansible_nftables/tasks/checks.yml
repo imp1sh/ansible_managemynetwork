@@ -1,43 +1,225 @@
 ---
-# Configuration Sanity checks
-- name: check selected nftables mode
-  assert:
-    that: nftablesmode == "firewall" or nftablesmode == "workstation" or nftablesmode == "server"
-    fail_msg: "Selected nftablesmode is wrong. You need to choose between either firewall, workstation or server"
-    success_msg: "Selected nftablesmode is {{ nftablesmode }}"
-    quiet: yes
-  when: ansible_facts['os_family'] == 'Alpine' or ansible_facts['os_family'] == 'Debian' or ansible_facts['os_family'] == 'RedHat'
-- name: check nftables policy
-  assert:
-    that: nftablespolicy is defined
-    fail_msg: "You need to define a default nftables policy in nftablespolicy. Choose between drop or reject."
-    success_msg: "Selected nftables policy {{ nftablespolicy }}"
-    quiet: yes
-  when: ansible_facts['os_family'] == 'Alpine' or ansible_facts['os_family'] == 'Debian' or ansible_facts['os_family'] == 'RedHat'
-- name: check if logging variable is defined
-  assert:
+- name: "MMN nftables - Validate platform"
+  ansible.builtin.assert:
     that:
-      - nftableslogging is defined
-      - nftableslogging is boolean
-    fail_msg: "You need to enable or disable logging explicitly. Set the variable nftableslogging either to true or false."
-    success_msg: "nftables logging is set to {{ nftableslogging }}"
-    quiet: yes
-  when: ansible_facts['os_family'] == 'Alpine' or ansible_facts['os_family'] == 'Debian' or ansible_facts['os_family'] == 'RedHat'
-- name: check nftablesopenhost variable for ip family settings
-  assert:
+      - ansible_facts['distribution'] | default('') != 'OpenWrt'
+    fail_msg: "OpenWrt manages nftables through fw4, use the role ansible_openwrtfirewall instead."
+    quiet: true
+
+- name: "MMN nftables - Validate global settings"
+  ansible.builtin.assert:
     that:
-      - item.family == 6 or item.family == 4 or item.family == 46
-    fail_msg: "Chosen family is wrong, you need to choose from 4 (IPv6), 6 (IPv6) or 46 (Dual Stack)"
-    quiet: yes
-  loop: "{{  nftablesopenhost }}"
-  when: (nftablesopenhost is defined) and
-        (ansible_facts['os_family'] == 'Alpine' or ansible_facts['os_family'] == 'Debian' or ansible_facts['os_family'] == 'RedHat')
-# dunno how to do this... how can I check proto only for those list entries that consist of a proto attribute
-#- name: check nftablesopenhost variable for protocol settings
-#  assert:
-#    that:
-#      - item.proto == 'tcp'  or item.proto == 'udp' or item.proto == 'tcpudp'
-#    fail_msg: "Chosen protocol is invalid. Choose between tcp, udp or tcpudp."
-#    quiet: yes
-#  loop: "{{  nftablesopenhost }}"
-#  when: nftablesopenhost is defined
+      - nftables_table is match(_nftables_re_ident)
+      - nftables_default_input in _nftables_verdicts
+      - nftables_default_forward in _nftables_verdicts
+      - nftables_default_output in _nftables_verdicts
+      - nftables_management_port | int > 0
+      - nftables_management_port | int < 65536
+      - nftables_rollback_timeout | int >= 20
+      - not nftables_log_limit or nftables_log_limit is match(_nftables_re_limit)
+      - nftables_default_synflood_rate is match(_nftables_re_limit)
+      - ([nftables_management_src] | flatten | reject('match', _nftables_re_addr) | length) == 0
+      - ([nftables_management_src] | flatten | select('match', '!') | length) == 0
+    fail_msg: "Invalid global setting, see the failed condition. Policies are ACCEPT, REJECT or DROP."
+    quiet: true
+
+- name: "MMN nftables - Check where Ansible connects from"
+  ansible.builtin.command:
+    cmd: "printenv SSH_CONNECTION"
+  become: false
+  register: _nftables_ssh_connection
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - nftables_management_enabled | bool
+    - ([nftables_management_src] | flatten | length) == 0
+
+- name: "MMN nftables - Validate that management access is configured"
+  ansible.builtin.assert:
+    that:
+      - not nftables_management_enabled | bool or ([nftables_management_src] | flatten | length) > 0
+    fail_msg: >-
+      nftables_management_src is empty, so Ansible would lock itself out. Set it to the addresses or networks that
+      may use SSH. Ansible currently connects from {{ (_nftables_ssh_connection.stdout | default('', true)).split(' ')[0]
+      | default('an unknown address', true) }}. If your own rules cover SSH, set nftables_management_enabled to false.
+    quiet: true
+
+- name: "MMN nftables - Validate zones"
+  ansible.builtin.assert:
+    that:
+      - zone.key is match(_nftables_re_ident)
+      - (zone.value.keys() | difference(_nftables_zone_keys) | length) == 0
+      - zone.value.input | default('') in _nftables_verdicts
+      - zone.value.forward | default('') in _nftables_verdicts
+      - zone.value.output | default('') in _nftables_verdicts
+      - ([zone.value.devices | default([])] | flatten | reject('match', _nftables_re_device) | length) == 0
+      - >-
+        ([zone.value.subnets | default([]), zone.value.masq_src | default([]), zone.value.masq_dest | default([])]
+        | flatten | reject('match', _nftables_re_addr) | length) == 0
+      - ([zone.value.subnets | default([])] | flatten | select('match', '!') | length) == 0
+    fail_msg: >-
+      Zone '{{ zone.key }}' is invalid.
+      Missing policies: {{ ['input', 'forward', 'output'] | difference(zone.value.keys()) | join(', ') | default('none', true) }}
+      (all three are mandatory for own zones, with ACCEPT, REJECT or DROP).
+      Unknown attributes: {{ zone.value.keys() | difference(_nftables_zone_keys) | join(', ') | default('none', true) }}.
+      Allowed: {{ _nftables_zone_keys | join(', ') }}.
+    quiet: true
+  loop: "{{ _nftables_zones | dict2items }}"
+  loop_control:
+    loop_var: zone
+    label: "{{ zone.key }}"
+
+- name: "MMN nftables - Validate that a device belongs to one zone only"
+  ansible.builtin.assert:
+    that:
+      - _devices | length == _devices | unique | length
+    fail_msg: "A device is assigned to more than one zone. Use subnets to split a device into several zones."
+    quiet: true
+  vars:
+    _devices: >-
+      {{ _nftables_zones | dict2items | selectattr('key', 'in', _nftables_zonesactive) | map(attribute='value')
+      | rejectattr('subnets', 'defined') | map(attribute='devices') | flatten }}
+
+- name: "MMN nftables - Validate forwardings"
+  ansible.builtin.assert:
+    that:
+      - (forwarding.keys() | difference(_nftables_forwarding_keys) | length) == 0
+      - forwarding.src | default('') in _nftables_zones
+      - forwarding.dest | default('') in _nftables_zones
+      - forwarding.family | default('any') in ['any', 'ipv4', 'ipv6']
+    fail_msg: "Forwarding {{ forwarding }} is invalid. src and dest have to be existing zones, family is any, ipv4 or ipv6."
+    quiet: true
+  loop: "{{ _nftables_forwardings }}"
+  loop_control:
+    loop_var: forwarding
+    label: "{{ forwarding.src | default('?') }} -> {{ forwarding.dest | default('?') }}"
+
+- name: "MMN nftables - Validate ipsets"
+  ansible.builtin.assert:
+    that:
+      - ipset.key is match(_nftables_re_ident)
+      - (ipset.value.keys() | difference(_nftables_ipset_keys) | length) == 0
+      - ipset.value.family | default('') in ['ipv4', 'ipv6']
+      - ([ipset.value.entries | default([])] | flatten | reject('match', _nftables_re_addr) | length) == 0
+      - ([ipset.value.entries | default([])] | flatten | select('match', '!') | length) == 0
+      - ipset.value.comment | default('ok') is match(_nftables_re_name)
+    fail_msg: "ipset '{{ ipset.key }}' is invalid. family has to be ipv4 or ipv6, entries a list of addresses."
+    quiet: true
+  loop: "{{ _nftables_ipsets | dict2items }}"
+  loop_control:
+    loop_var: ipset
+    label: "{{ ipset.key }}"
+
+- name: "MMN nftables - Validate rules"
+  ansible.builtin.assert:
+    that:
+      - rule.key is match(_nftables_re_name)
+      - (rule.value.keys() | difference(_nftables_rule_keys) | length) == 0
+      - rule.value.target | default('') in _nftables_verdicts
+      - rule.value.src is defined or rule.value.dest is defined
+      - rule.value.src | default('*') in ['*'] + (_nftables_zones.keys() | list)
+      - rule.value.dest | default('*') in ['*'] + (_nftables_zones.keys() | list)
+      - _family in ['any', 'ipv4', 'ipv6']
+      - (_proto | difference(_nftables_protocols) | length) == 0
+      # an empty list is most likely a broken variable, not "match everything"
+      - rule.value.src_ip is not defined or _src | length > 0
+      - rule.value.dest_ip is not defined or _dst | length > 0
+      - rule.value.src_port is not defined or _sport | length > 0
+      - rule.value.dest_port is not defined or _dport | length > 0
+      - (_src + _dst) | reject('match', _nftables_re_addr) | length == 0
+      - (_sport + _dport) | reject('match', _nftables_re_port) | length == 0
+      - (_sport + _dport) | length == 0 or (_proto | difference(_nftables_port_protocols) | length) == 0
+      - rule.value.icmp_type is not defined or _proto == ['icmp']
+      # addresses that can never match because of family
+      - _family != 'ipv4' or (_src + _dst) | select('search', ':') | length == 0
+      - _family != 'ipv6' or (_src + _dst) | reject('search', ':') | length == 0
+      - >-
+        _src | length == 0 or _dst | length == 0
+        or (_src | select('search', ':') | length > 0 and _dst | select('search', ':') | length > 0)
+        or (_src | reject('search', ':') | length > 0 and _dst | reject('search', ':') | length > 0)
+      - rule.value.ipset is not defined or rule.value.ipset is match('^!?[A-Za-z][A-Za-z0-9_]*( (src|dest))?$')
+      - rule.value.ipset is not defined or (rule.value.ipset | regex_replace('^!|\s.*$', '')) in _nftables_ipsets
+      - rule.value.limit is not defined or rule.value.limit is match(_nftables_re_limit)
+    fail_msg: >-
+      Rule '{{ rule.key }}' is invalid, see the failed condition.
+      Unknown attributes: {{ rule.value.keys() | difference(_nftables_rule_keys) | join(', ') | default('none', true) }}.
+      Allowed: {{ _nftables_rule_keys | join(', ') }}.
+    quiet: true
+  loop: "{{ _nftables_rules | dict2items }}"
+  loop_control:
+    loop_var: rule
+    label: "{{ rule.key }}"
+  vars:
+    _family: "{{ rule.value.family | default('any') }}"
+    _proto: "{{ [rule.value.proto | default(['tcp', 'udp'])] | flatten | map('split') | flatten }}"
+    _src: "{{ [rule.value.src_ip | default([])] | flatten }}"
+    _dst: "{{ [rule.value.dest_ip | default([])] | flatten }}"
+    _sport: "{{ [rule.value.src_port | default([])] | flatten | map('string') | map('split') | flatten }}"
+    _dport: "{{ [rule.value.dest_port | default([])] | flatten | map('string') | map('split') | flatten }}"
+
+- name: "MMN nftables - Validate redirects"
+  ansible.builtin.assert:
+    that:
+      - redirect.key is match(_nftables_re_name)
+      - (redirect.value.keys() | difference(_nftables_redirect_keys) | length) == 0
+      - _target in ['DNAT', 'SNAT']
+      - redirect.value.src | default(redirect.value.dest | default('')) in _nftables_zones
+      - redirect.value.dest | default(redirect.value.src | default('')) in _nftables_zones
+      - (_proto | difference(_nftables_port_protocols) | length) == 0
+      - _addrs | reject('match', _nftables_re_addr) | length == 0
+      # one redirect, one address family
+      - _addrs | select('search', ':') | length in [0, _addrs | length]
+      # DNAT
+      - _target != 'DNAT' or redirect.value.src is defined
+      - _target != 'DNAT' or redirect.value.src_dport is defined
+      - _target != 'DNAT' or redirect.value.dest_ip is defined or redirect.value.dest_port is defined
+      - _target != 'DNAT' or redirect.value.dest_ip is not defined or redirect.value.dest is defined
+      - >-
+        redirect.value.reflection_subnets is not defined
+        or (redirect.value.src_dip is defined and redirect.value.dest_ip is defined)
+      # SNAT
+      - >-
+        _target != 'SNAT' or (redirect.value.dest is defined and redirect.value.src_dip is defined
+        and redirect.value.src_ip is defined)
+      - _target != 'SNAT' or redirect.value.src_dport is not defined
+      - redirect.value.src_dip | default('') is string
+      - redirect.value.dest_ip | default('') is string or _target == 'SNAT'
+      - redirect.value.src_dport | default('1') | string is match('^[0-9]+([-:][0-9]+)?( [0-9]+([-:][0-9]+)?)*$')
+      - redirect.value.dest_port | default('1') | string is match('^[0-9]+([-:][0-9]+)?$')
+    fail_msg: >-
+      Redirect '{{ redirect.key }}' is invalid, see the failed condition. DNAT needs src, src_dport and dest + dest_ip
+      (or only dest_port for a local redirect), SNAT needs dest, src_ip and src_dip.
+      Unknown attributes: {{ redirect.value.keys() | difference(_nftables_redirect_keys) | join(', ') | default('none', true) }}.
+    quiet: true
+  loop: "{{ _nftables_redirects | dict2items }}"
+  loop_control:
+    loop_var: redirect
+    label: "{{ redirect.key }}"
+  vars:
+    _target: "{{ redirect.value.target | default('DNAT') }}"
+    _proto: "{{ [redirect.value.proto | default(['tcp', 'udp'])] | flatten | map('split') | flatten }}"
+    _addrs: >-
+      {{ [redirect.value.src_ip | default([]), redirect.value.src_dip | default([]), redirect.value.dest_ip | default([]),
+      redirect.value.reflection_subnets | default([])] | flatten }}
+
+- name: "MMN nftables - Validate includes"
+  ansible.builtin.assert:
+    that:
+      - (include.keys() | difference(_nftables_include_keys) | length) == 0
+      - include.position | default('') in _nftables_include_positions
+      - (include.chain is defined) == (include.position is match('chain-'))
+      - >-
+        include.chain is not defined
+        or include.chain in ['input', 'forward', 'output', 'dstnat', 'srcnat', 'mangle_forward']
+        or (include.chain is match('(input|forward|output|dstnat|srcnat)_')
+        and include.chain | regex_replace('^[a-z]+_', '') in _nftables_zonesactive)
+      - (include.content is defined) != (include.path is defined)
+    fail_msg: >-
+      Include {{ include.name | default(include) }} is invalid. position (chain for chain-*) and content or path
+      are needed, the zone of the chain has to be active.
+    quiet: true
+  loop: "{{ nftables_includes }}"
+  loop_control:
+    loop_var: include
+    label: "{{ include.name | default('unnamed') }}"
