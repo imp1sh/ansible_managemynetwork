@@ -1,0 +1,3 @@
+---
+# Fallback for all other distributions. Empty: sysctl has to be installed already
+_sysctl_package: ""

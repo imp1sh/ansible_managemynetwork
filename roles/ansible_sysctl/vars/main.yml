@@ -1,0 +1,5 @@
+---
+_sysctl_groups: "{{ ['all'] + (group_names | sort) }}"
+_sysctl_params: >-
+  {{ ((_sysctl_groups | select('in', sysctl_paramsgroup) | map('extract', sysctl_paramsgroup) | list)
+  + [sysctl_paramshost]) | combine }}

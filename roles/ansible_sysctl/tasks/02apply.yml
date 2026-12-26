@@ -1,0 +1,44 @@
+---
+# Fails for unknown parameters, before anything is changed
+- name: "MMN sysctl - Read current values"
+  ansible.builtin.command:
+    argv: ["sysctl", "-n", "{{ param.key }}"]
+  loop: "{{ _sysctl_params | dict2items }}"
+  loop_control:
+    loop_var: param
+    label: "{{ param.key }}"
+  register: _sysctl_current
+  changed_when: false
+  check_mode: false
+
+- name: "MMN sysctl - Determine parameters that differ"
+  ansible.builtin.set_fact:
+    _sysctl_differ: >-
+      {%- set differ = [] -%}
+      {%- for result in _sysctl_current.results -%}
+      {%- if result.stdout.split() != (result.param.value | string).split() -%}
+      {%- set _ = differ.append(result.param.key) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ differ }}
+
+# All of them and in the given order, because some parameters reset others, e.g.
+# net.ipv4.ip_forward. Before the file is written, so that a value the kernel
+# does not accept is not there at the next boot.
+- name: "MMN sysctl - Set parameters"
+  ansible.builtin.command:
+    argv: ["sysctl", "-w", "{{ param.key }}={{ param.value }}"]
+  loop: "{{ _sysctl_params | dict2items }}"
+  loop_control:
+    loop_var: param
+    label: "{{ param.key }} = {{ param.value }}"
+  when: _sysctl_differ | length > 0
+  changed_when: param.key in _sysctl_differ
+
+- name: "MMN sysctl - Deploy file for the next boot"
+  ansible.builtin.template:
+    src: "sysctl.conf.j2"
+    dest: "{{ sysctl_file }}"
+    owner: "root"
+    group: "root"
+    mode: "0644"

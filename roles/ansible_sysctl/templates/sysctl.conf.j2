@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+{% for param in _sysctl_params | dict2items %}
+{{ param.key }} = {{ param.value }}
+{% endfor %}

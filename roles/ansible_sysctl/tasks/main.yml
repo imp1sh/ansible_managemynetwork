@@ -1,0 +1,34 @@
+---
+- name: "MMN sysctl - Is any parameter defined?"
+  when: _sysctl_params | length > 0
+  become: true
+  block:
+    - name: "MMN sysctl - Setting OS variables"
+      ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
+      vars:
+        params:
+          files:
+            - "{{ ansible_facts['distribution'] }}.yml"
+            - "{{ ansible_facts['os_family'] }}.yml"
+            - "default.yml"
+          paths:
+            - "{{ role_path }}/vars"
+
+    - name: "MMN sysctl - Run input checks"
+      ansible.builtin.include_tasks: checks.yml
+
+    - name: "MMN sysctl - Install package"
+      ansible.builtin.include_tasks: 01install.yml
+      when: _sysctl_package | length > 0
+
+    # In check mode a missing package has not been installed, so nothing can be compared
+    - name: "MMN sysctl - Apply parameters"
+      ansible.builtin.include_tasks: 02apply.yml
+      when: not (ansible_check_mode and _sysctl_package in packages_installrole | default([]))
+
+- name: "MMN sysctl - Skip status feedback"
+  ansible.builtin.debug:
+    msg: >-
+      The role sysctl did not run on host {{ inventory_hostname }} because there are no parameters for it in
+      sysctl_paramsgroup and sysctl_paramshost.
+  when: _sysctl_params | length == 0

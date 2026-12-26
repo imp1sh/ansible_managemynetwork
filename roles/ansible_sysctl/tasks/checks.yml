@@ -1,0 +1,21 @@
+---
+- name: "MMN sysctl - Validate platform"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] != 'OpenWrt'
+    fail_msg: "Use ansible_openwrtsystem for the kernel parameters of OpenWrt."
+    quiet: true
+
+- name: "MMN sysctl - Validate parameters"
+  ansible.builtin.assert:
+    that:
+      - param.key is match('^[a-z0-9_-]+[./][^\s=]+$')
+      - param.value is not boolean
+      - param.value is string or param.value is number
+      - param.value | string | trim | length > 0
+    fail_msg: "\"{{ param.key }}\" is not valid. It has to be a name like net.ipv4.ip_forward and the value a number or a string, e.g. 1 instead of true."
+    quiet: true
+  loop: "{{ _sysctl_params | dict2items }}"
+  loop_control:
+    loop_var: param
+    label: "{{ param.key }}"

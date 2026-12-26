@@ -1,0 +1,8 @@
+---
+# Kernel parameters as "name: value", "all" is a valid group key.
+# Precedence: group < host
+sysctl_paramsgroup: {}
+sysctl_paramshost: {}
+
+# This role owns the file, parameters of other files are not touched
+sysctl_file: "/etc/sysctl.d/99-mmn.conf"
