@@ -1,0 +1,57 @@
+---
+# Gitea Actions on git.lpv4.net. Gitea ignores .github/workflows as soon as
+# this directory exists, that one is only for pull requests on GitHub.
+name: Lint
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Started by hand, yamllint checks all files instead of the changed ones.
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The history is needed to find the changed files
+          fetch-depth: 0
+
+      # Not actions/setup-python, it has no builds for the Debian based image
+      # of the runner.
+      - name: Install linters
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3-venv
+          python3 -m venv /opt/lint
+          /opt/lint/bin/pip install --quiet ansible-lint yamllint
+
+      # Blocking. Only changed files, because older ones still have errors.
+      - name: Run yamllint
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            /opt/lint/bin/yamllint -f parsable .
+            exit
+          fi
+          # Unknown after a force push
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=HEAD~1
+          git diff --name-only --diff-filter=d "$BASE...HEAD" -- '*.yml' '*.yaml'
+          git diff --name-only --diff-filter=d -z "$BASE...HEAD" -- '*.yml' '*.yaml' |
+            xargs -0 -r /opt/lint/bin/yamllint -f parsable
+
+      # Report only, until the backlog is gone. no-role-prefix is skipped
+      # because it contradicts the variable prefixes defined in AGENTS.md.
+      - name: Run ansible-lint
+        continue-on-error: true
+        run: |
+          export PATH="/opt/lint/bin:$PATH"
+          ansible-lint --nocolor --format pep8 --skip-list 'var-naming[no-role-prefix]'
