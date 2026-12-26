@@ -1,0 +1,69 @@
+---
+# Only what Kea itself can not detect or reports in a confusing way. Everything
+# else is checked by Kea before the configuration becomes active.
+- name: "MMN kea - Validate platform"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['service_mgr'] | default('systemd') == 'systemd'
+    fail_msg: "This role needs systemd, but {{ inventory_hostname }} uses {{ ansible_facts['service_mgr'] | default('something else') }}."
+    quiet: true
+
+- name: "MMN kea - Validate that subnets are not part of the options"
+  ansible.builtin.assert:
+    that:
+      - "'subnet4' not in _kea_options.dhcp4"
+      - "'subnet6' not in _kea_options.dhcp6"
+    fail_msg: "Subnets belong into kea_dhcp4_subnetshost, kea_dhcp6_subnetshost or the group variables, not into the options."
+    quiet: true
+
+- name: "MMN kea - Validate subnets"
+  ansible.builtin.assert:
+    that:
+      - subnet.1.value is mapping
+      - subnet.1.value.subnet is defined
+      - subnet.1.value.id | default('') is integer
+      - subnet.1.value.id | default(0) | int > 0
+    fail_msg: >-
+      The {{ subnet.0 }} subnet "{{ subnet.1.key }}" needs "subnet", e.g. 192.0.2.0/24, and a number greater than 0
+      as "id". Leases belong to the id, so never change it later.
+    quiet: true
+  loop: >-
+    {{ (['dhcp4'] | product(_kea_subnets.dhcp4 | dict2items) | list)
+    + (['dhcp6'] | product(_kea_subnets.dhcp6 | dict2items) | list) }}
+  loop_control:
+    loop_var: subnet
+    label: "{{ subnet.0 }} - {{ subnet.1.key }}"
+
+- name: "MMN kea - Validate that subnet ids are unique"
+  ansible.builtin.assert:
+    that:
+      - _ids | length == _ids | unique | length
+    fail_msg: "Every {{ family }} subnet needs an id of its own, but these are in use: {{ _ids | join(', ') }}"
+    quiet: true
+  vars:
+    _ids: "{{ _kea_subnets[family].values() | map(attribute='id') | list }}"
+  loop: ["dhcp4", "dhcp6"]
+  loop_control:
+    loop_var: family
+
+# Kea would start and never answer anyone
+- name: "MMN kea - Validate that there are interfaces to listen on"
+  ansible.builtin.assert:
+    that:
+      - (_kea_config[family] | dict2items | first).value['interfaces-config'].interfaces | length > 0
+    fail_msg: >-
+      {{ family }} has no interface to listen on. Set "interface" in at least one subnet or
+      interfaces-config.interfaces in the options.
+    quiet: true
+  loop: "{{ ['dhcp4', 'dhcp6'] | intersect(_kea_active) }}"
+  loop_control:
+    loop_var: family
+
+# Without ddns, it contains TSIG keys
+- name: "MMN kea - Show merged configuration"
+  ansible.builtin.debug:
+    msg: "{{ _kea_config[family] }}"
+  loop: "{{ ['dhcp4', 'dhcp6'] | intersect(_kea_active) }}"
+  loop_control:
+    loop_var: family
+  when: mmn_verbose | default(false) | bool

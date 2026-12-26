@@ -1,0 +1,69 @@
+---
+# Runs once per server, _kea_server is dhcp4, dhcp6 or ddns.
+#
+# The candidate is not validated by the template module: its temporary file is
+# outside of /etc/kea, where the AppArmor profile does not let Kea read.
+- name: "MMN kea - Render candidate configuration"
+  ansible.builtin.template:
+    src: "kea.conf.j2"
+    dest: "{{ _kea_pathconfig }}/{{ _kea_servers[_kea_server].config }}.candidate"
+    owner: "root"
+    group: "{{ _kea_group }}"
+    mode: "0640"
+  # TSIG keys
+  diff: "{{ false if _kea_server == 'ddns' else ansible_diff_mode }}"
+
+# As the user of the service, because root would leave files behind that the
+# service can not open. Always runs, an interface may have disappeared.
+- name: "MMN kea - Validate candidate configuration"
+  ansible.builtin.command:
+    argv:
+      - "runuser"
+      - "-u"
+      - "{{ _kea_user }}"
+      - "--"
+      - "{{ _kea_servers[_kea_server].binary }}"
+      - "-t"
+      - "{{ _kea_pathconfig }}/{{ _kea_servers[_kea_server].config }}.candidate"
+  environment:
+    KEA_LOCKFILE_DIR: "none"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: "MMN kea - Activate configuration"
+  ansible.builtin.copy:
+    src: "{{ _kea_pathconfig }}/{{ _kea_servers[_kea_server].config }}.candidate"
+    dest: "{{ _kea_pathconfig }}/{{ _kea_servers[_kea_server].config }}"
+    remote_src: true
+    owner: "root"
+    group: "{{ _kea_group }}"
+    mode: "0640"
+  diff: false
+  notify: "MMN kea - Restart {{ _kea_server }}"
+  when: not ansible_check_mode
+
+- name: "MMN kea - Make sure drop-in directory exists"
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d"
+    state: directory
+    owner: "root"
+    group: "root"
+    mode: "0755"
+  when: kea_restart_on_failure | bool
+
+- name: "MMN kea - Deploy drop-in for restart on failure"
+  ansible.builtin.template:
+    src: "restart.conf.j2"
+    dest: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d/mmn-restart.conf"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  notify: "MMN kea - Restart {{ _kea_server }}"
+  when: kea_restart_on_failure | bool
+
+- name: "MMN kea - Remove drop-in for restart on failure"
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d/mmn-restart.conf"
+    state: absent
+  notify: "MMN kea - Restart {{ _kea_server }}"
+  when: not kea_restart_on_failure | bool

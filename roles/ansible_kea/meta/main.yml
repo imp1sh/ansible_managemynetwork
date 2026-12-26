@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  role_name: ansible_kea
+  author: Jochen Demmer
+  description: ISC Kea DHCPv4 and DHCPv6 server, optionally with DNS updates
+  company: libcom.de
+  issue_tracker_url: https://github.com/imp1sh/ansible_managemynetwork/issues
+  license: BSD-3-Clause
+  min_ansible_version: "2.11"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: [kea, dhcp, dhcpv6, router, network]
+dependencies: []

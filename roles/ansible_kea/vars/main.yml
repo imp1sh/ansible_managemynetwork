@@ -1,0 +1,50 @@
+---
+_kea_groups: "{{ ['all'] + (group_names | sort) }}"
+
+# Subnets are dictionaries here, because lists of groups and hosts can not be merged
+_kea_subnets:
+  dhcp4: >-
+    {{ ((_kea_groups | select('in', kea_dhcp4_subnetsgroup) | map('extract', kea_dhcp4_subnetsgroup) | list)
+    + [kea_dhcp4_subnetshost]) | combine(recursive=true) }}
+  dhcp6: >-
+    {{ ((_kea_groups | select('in', kea_dhcp6_subnetsgroup) | map('extract', kea_dhcp6_subnetsgroup) | list)
+    + [kea_dhcp6_subnetshost]) | combine(recursive=true) }}
+  ddns: {}
+
+# Options of the user, without the defaults of this role
+_kea_options:
+  dhcp4: >-
+    {{ ((_kea_groups | select('in', kea_dhcp4_optionsgroup) | map('extract', kea_dhcp4_optionsgroup) | list)
+    + [kea_dhcp4_optionshost]) | combine(recursive=true) }}
+  dhcp6: >-
+    {{ ((_kea_groups | select('in', kea_dhcp6_optionsgroup) | map('extract', kea_dhcp6_optionsgroup) | list)
+    + [kea_dhcp6_optionshost]) | combine(recursive=true) }}
+  ddns: >-
+    {{ ((_kea_groups | select('in', kea_ddns_optionsgroup) | map('extract', kea_ddns_optionsgroup) | list)
+    + [kea_ddns_optionshost]) | combine(recursive=true) }}
+
+# Servers that have something to do on this host
+_kea_active: >-
+  {{ (['dhcp4'] if _kea_options.dhcp4 or _kea_subnets.dhcp4 else [])
+  + (['dhcp6'] if _kea_options.dhcp6 or _kea_subnets.dhcp6 else [])
+  + (['ddns'] if _kea_options.ddns else []) }}
+
+# Kea listens on the interfaces of the subnets, unless interfaces-config says otherwise
+_kea_interfaces:
+  dhcp4: "{{ _kea_subnets.dhcp4.values() | selectattr('interface', 'defined') | map(attribute='interface') | unique | sort }}"
+  dhcp6: "{{ _kea_subnets.dhcp6.values() | selectattr('interface', 'defined') | map(attribute='interface') | unique | sort }}"
+
+# Content of the configuration files
+_kea_config:
+  dhcp4:
+    Dhcp4: >-
+      {{ kea_dhcp4_optionsdefault
+      | combine({'interfaces-config': {'interfaces': _kea_interfaces.dhcp4}}, _kea_options.dhcp4,
+      {'subnet4': _kea_subnets.dhcp4.values() | sort(attribute='id')}, recursive=true) }}
+  dhcp6:
+    Dhcp6: >-
+      {{ kea_dhcp6_optionsdefault
+      | combine({'interfaces-config': {'interfaces': _kea_interfaces.dhcp6}}, _kea_options.dhcp6,
+      {'subnet6': _kea_subnets.dhcp6.values() | sort(attribute='id')}, recursive=true) }}
+  ddns:
+    DhcpDdns: "{{ {'tsig-keys': [], 'forward-ddns': {}, 'reverse-ddns': {}} | combine(_kea_options.ddns, recursive=true) }}"

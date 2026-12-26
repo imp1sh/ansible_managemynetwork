@@ -1,0 +1,36 @@
+---
+# All options and subnets use the names of the Kea documentation and are passed
+# on as they are. Precedence: default < group < host, "all" is a valid group key.
+
+# DHCPv4 server, runs as soon as the host has options or subnets
+kea_dhcp4_optionsdefault:
+  # This is the only DHCP server of the network: answer clients that ask for an
+  # address of another network, so they do not have to run into a timeout.
+  authoritative: true
+  # Interfaces without a link or a usable address are tried again every 10 seconds.
+  # Never give up, somebody may plug in the cable days later.
+  interfaces-config:
+    service-sockets-max-retries: 1000000
+    service-sockets-retry-wait-time: 10000
+kea_dhcp4_optionsgroup: {}
+kea_dhcp4_optionshost: {}
+kea_dhcp4_subnetsgroup: {}
+kea_dhcp4_subnetshost: {}
+
+# DHCPv6 server, runs as soon as the host has options or subnets
+kea_dhcp6_optionsdefault:
+  interfaces-config:
+    service-sockets-max-retries: 1000000
+    service-sockets-retry-wait-time: 10000
+kea_dhcp6_optionsgroup: {}
+kea_dhcp6_optionshost: {}
+kea_dhcp6_subnetsgroup: {}
+kea_dhcp6_subnetshost: {}
+
+# DNS updates, runs as soon as the host has options
+kea_ddns_optionsgroup: {}
+kea_ddns_optionshost: {}
+
+# Let systemd restart a server that has failed. Kea refuses to start if an
+# interface does not exist yet, which can happen during boot.
+kea_restart_on_failure: true

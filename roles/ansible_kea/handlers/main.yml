@@ -1,0 +1,22 @@
+---
+# Not a reload: Kea only opens its sockets again after a restart. Leases are kept.
+- name: "MMN kea - Restart dhcp4"
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ _kea_servers.dhcp4.service }}"
+    state: restarted
+    daemon_reload: true
+
+- name: "MMN kea - Restart dhcp6"
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ _kea_servers.dhcp6.service }}"
+    state: restarted
+    daemon_reload: true
+
+- name: "MMN kea - Restart ddns"
+  become: true
+  ansible.builtin.systemd:
+    name: "{{ _kea_servers.ddns.service }}"
+    state: restarted
+    daemon_reload: true

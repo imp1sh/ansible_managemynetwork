@@ -1,0 +1,21 @@
+---
+- name: "MMN kea - Enable and start servers"
+  ansible.builtin.service:
+    name: "{{ _kea_servers[server].service }}"
+    enabled: true
+    state: started
+  loop: "{{ _kea_active }}"
+  loop_control:
+    loop_var: server
+  when: not (ansible_check_mode and _kea_servers[server].package in packages_installrole)
+
+# E.g. after the last DHCPv6 subnet was removed from the inventory
+- name: "MMN kea - Stop and disable servers without configuration"
+  ansible.builtin.service:
+    name: "{{ _kea_servers[server].service }}"
+    enabled: false
+    state: stopped
+  loop: "{{ _kea_servers.keys() | difference(_kea_active) }}"
+  loop_control:
+    loop_var: server
+  when: _kea_servers[server].package in ansible_facts['packages']

@@ -1,0 +1,21 @@
+---
+# Also used for Ubuntu and other derivatives
+_kea_user: "_kea"
+_kea_group: "_kea"
+_kea_pathconfig: "/etc/kea"
+_kea_servers:
+  dhcp4:
+    package: "kea-dhcp4-server"
+    service: "kea-dhcp4-server"
+    binary: "/usr/sbin/kea-dhcp4"
+    config: "kea-dhcp4.conf"
+  dhcp6:
+    package: "kea-dhcp6-server"
+    service: "kea-dhcp6-server"
+    binary: "/usr/sbin/kea-dhcp6"
+    config: "kea-dhcp6.conf"
+  ddns:
+    package: "kea-dhcp-ddns-server"
+    service: "kea-dhcp-ddns-server"
+    binary: "/usr/sbin/kea-dhcp-ddns"
+    config: "kea-dhcp-ddns.conf"
