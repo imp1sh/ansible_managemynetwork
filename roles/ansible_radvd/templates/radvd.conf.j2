@@ -1,0 +1,38 @@
+# {{ ansible_managed }}
+{% macro option(key, value, indent) %}
+{% set value = ('on' if value else 'off') if value is boolean else value %}
+{{ indent }}{{ key }} {{ '"' ~ value ~ '"' if key | lower == 'advcaptiveportalapi' else value }};
+{% endmacro %}
+{% macro block(head, options) %}
+	{{ head }}
+	{
+{% for key, value in options.items() %}
+{{ option(key, value, '\t\t') -}}
+{% endfor %}
+	};
+{% endmacro %}
+{% for name, settings in _radvd_interfaces | dictsort %}
+
+interface {{ name }}
+{
+{% for key, value in (radvd_interfacedefault | combine(settings)).items() %}
+{% if key in _radvd_blocks %}
+{% for entry, options in value.items() %}
+{{ block(key ~ ' ' ~ entry, (radvd_prefixdefault if key == 'prefix' else {}) | combine(options or {})) -}}
+{% endfor %}
+{% elif key in _radvd_multiblocks %}
+{% set entries = value.entries if value is mapping else value %}
+{{ block(key ~ ' ' ~ entries | join(' '), (value | dict2items | rejectattr('key', 'equalto', 'entries') | items2dict) if value is mapping else {}) -}}
+{% elif key in _radvd_lists %}
+	{{ key }}
+	{
+{% for entry in value %}
+		{{ entry }};
+{% endfor %}
+	};
+{% else %}
+{{ option(key, value, '\t') -}}
+{% endif %}
+{% endfor %}
+};
+{% endfor %}

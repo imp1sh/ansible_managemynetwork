@@ -1,0 +1,14 @@
+---
+# ansible_packages always refreshes the package cache. Only call it when something
+# is missing, so the configuration can still be changed while the uplink is down.
+- name: "MMN radvd - Gather installed packages"
+  ansible.builtin.package_facts:
+
+- name: "MMN radvd - Set missing packages for installrole var"
+  ansible.builtin.set_fact:
+    packages_installrole: "{{ _radvd_packages | difference(ansible_facts['packages'].keys() | list) }}"
+
+- name: "MMN radvd - Call packages role"
+  ansible.builtin.include_role:
+    name: imp1sh.ansible_managemynetwork.ansible_packages
+  when: packages_installrole | length > 0

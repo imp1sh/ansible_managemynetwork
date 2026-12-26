@@ -1,0 +1,29 @@
+---
+# Names and values of the options are checked by radvd itself
+- name: "MMN radvd - Validate structure of interfaces"
+  ansible.builtin.assert:
+    that:
+      - interface.value is mapping
+      - _blocks | reject('mapping') | list | length == 0
+      - _lists | select('string') | list | length == 0
+      - _lists | select('mapping') | list | length == 0
+      - _multi | select('string') | list | length == 0
+      - _multi | select('mapping') | rejectattr('entries', 'defined') | list | length == 0
+    fail_msg: >-
+      Interface "{{ interface.key }}" is not valid. {{ _radvd_blocks | join(', ') }} have to be dictionaries,
+      {{ _radvd_lists | join(', ') }} lists, {{ _radvd_multiblocks | join(' and ') }} lists or dictionaries with "entries".
+    quiet: true
+  vars:
+    _items: "{{ interface.value | dict2items if interface.value is mapping else [] }}"
+    _blocks: "{{ _items | selectattr('key', 'in', _radvd_blocks) | map(attribute='value') | list }}"
+    _lists: "{{ _items | selectattr('key', 'in', _radvd_lists) | map(attribute='value') | list }}"
+    _multi: "{{ _items | selectattr('key', 'in', _radvd_multiblocks) | map(attribute='value') | list }}"
+  loop: "{{ _radvd_interfaces | dict2items }}"
+  loop_control:
+    loop_var: interface
+    label: "{{ interface.key }}"
+
+- name: "MMN radvd - Show merged interfaces"
+  ansible.builtin.debug:
+    var: _radvd_interfaces
+  when: mmn_verbose | default(false) | bool

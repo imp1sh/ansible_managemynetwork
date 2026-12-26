@@ -1,0 +1,17 @@
+---
+# Interfaces with the options of radvd.conf(5), "all" is a valid group key.
+# Precedence: default < group < host
+radvd_interfacesgroup: {}
+radvd_interfaceshost: {}
+
+# Options of every interface
+radvd_interfacedefault:
+  AdvSendAdvert: true
+  MaxRtrAdvInterval: 200
+
+# Options of every prefix. radvd can not withdraw a prefix that the provider has
+# replaced, clients keep it until it expires. So use the short lifetimes of
+# RFC 9096 instead of one day.
+radvd_prefixdefault:
+  AdvPreferredLifetime: 2700
+  AdvValidLifetime: 5400

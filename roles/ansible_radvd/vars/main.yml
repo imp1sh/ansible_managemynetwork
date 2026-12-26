@@ -1,0 +1,12 @@
+---
+_radvd_groups: "{{ ['all'] + (group_names | sort) }}"
+_radvd_interfaces: >-
+  {{ ((_radvd_groups | select('in', radvd_interfacesgroup) | map('extract', radvd_interfacesgroup) | list)
+  + [radvd_interfaceshost]) | combine(recursive=true) }}
+
+# Options with entries that have options of their own: prefix 2001:db8::/64 { ... };
+_radvd_blocks: ["prefix", "route", "nat64prefix", "abro"]
+# One block with several entries: RDNSS 2001:db8::1 2001:db8::2 { ... };
+_radvd_multiblocks: ["RDNSS", "DNSSL"]
+# Lists without options: clients { fe80::1; fe80::2; };
+_radvd_lists: ["clients", "AdvRASrcAddress", "autoignoreprefixes"]

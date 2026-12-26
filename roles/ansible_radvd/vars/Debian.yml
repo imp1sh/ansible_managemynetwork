@@ -1,0 +1,8 @@
+---
+# procps: the unit needs /bin/kill for a reload, but the package does not depend on it
+_radvd_packages:
+  - "radvd"
+  - "procps"
+_radvd_service: "radvd"
+_radvd_binary: "/usr/sbin/radvd"
+_radvd_config: "/etc/radvd.conf"

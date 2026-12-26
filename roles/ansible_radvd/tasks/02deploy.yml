@@ -1,0 +1,16 @@
+---
+- name: "MMN radvd - Deploy configuration file"
+  ansible.builtin.template:
+    src: "radvd.conf.j2"
+    dest: "{{ _radvd_config }}"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+    validate: "{{ _radvd_binary }} --logmethod stderr_clean --configtest --config %s"
+  notify: "MMN radvd - Reload radvd"
+
+- name: "MMN radvd - Enable and start service"
+  ansible.builtin.service:
+    name: "{{ _radvd_service }}"
+    enabled: true
+    state: started

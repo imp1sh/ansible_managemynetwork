@@ -1,0 +1,33 @@
+---
+- name: "MMN radvd - Is any interface defined?"
+  when: _radvd_interfaces | length > 0
+  become: true
+  block:
+    - name: "MMN radvd - Setting OS variables"
+      ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
+      vars:
+        params:
+          files:
+            - "{{ ansible_facts['distribution'] }}.yml"
+            - "{{ ansible_facts['os_family'] }}.yml"
+            - "default.yml"
+          paths:
+            - "{{ role_path }}/vars"
+
+    - name: "MMN radvd - Run input checks"
+      ansible.builtin.include_tasks: checks.yml
+
+    - name: "MMN radvd - Install package"
+      ansible.builtin.include_tasks: 01install.yml
+
+    # In check mode missing packages have not been installed, so there is nothing to validate with
+    - name: "MMN radvd - Deploy configuration"
+      ansible.builtin.include_tasks: 02deploy.yml
+      when: not (ansible_check_mode and packages_installrole | length > 0)
+
+- name: "MMN radvd - Skip status feedback"
+  ansible.builtin.debug:
+    msg: >-
+      The role radvd did not run on host {{ inventory_hostname }} because there are no interfaces for it in
+      radvd_interfacesgroup and radvd_interfaceshost.
+  when: _radvd_interfaces | length == 0

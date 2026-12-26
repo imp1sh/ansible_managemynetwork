@@ -1,0 +1,7 @@
+---
+# Not a restart: while stopping, radvd tells all clients to remove their default route
+- name: "MMN radvd - Reload radvd"
+  become: true
+  ansible.builtin.service:
+    name: "{{ _radvd_service }}"
+    state: reloaded
