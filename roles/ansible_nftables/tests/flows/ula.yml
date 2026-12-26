@@ -1,6 +1,6 @@
 ---
 # WireGuard roadwarriors only have an ULA address, but need the IPv6 internet.
-# WAN masquerades IPv6 for ULA only, hosts with a public address are routed.
+# WAN masquerades ULA by default, hosts with a public address are routed.
 network:
   eth0:
     fw: ["203.0.113.1/24", "2001:db8:a::1/64"]
@@ -20,8 +20,6 @@ firewall:
   nftables_zoneshost:
     WAN:
       devices: ["eth0"]
-      masq6: true
-      masq_src: ["0.0.0.0/0", "fc00::/7"]
     LAN:
       devices: ["eth1"]
     VPN:

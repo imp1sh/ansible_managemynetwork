@@ -54,6 +54,10 @@ nftables_zonesdefault:
     forward: "REJECT"
     output: "ACCEPT"
     masq: true
+    # ULA is not routed in the internet, hosts with a public address keep it.
+    # masq6: false turns it off.
+    masq6: true
+    masq_src: ["0.0.0.0/0", "fc00::/7"]
     mtu_fix: true
   NEIGHBOURS:
     input: "REJECT"
@@ -185,7 +189,7 @@ nftables_rulesdefault:
       - "127"
       - "154-255"
     target: "DROP"
-  # Section 4.3: forwarded traffic
+  # Section 4.3: forwarded traffic. Errors and echo must not be dropped (4.3.1)
   "Allow ICMPv6 forward":
     family: "ipv6"
     src: "*"

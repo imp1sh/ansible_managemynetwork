@@ -1,0 +1,43 @@
+---
+# Masquerading for all of IPv6, including public addresses
+network:
+  eth0:
+    fw: ["203.0.113.1/24", "2001:db8:a::1/64"]
+    hosts:
+      internet: ["203.0.113.2", "2001:db8:a::2"]
+  eth1:
+    fw: ["192.168.1.1/24", "2001:db8:1::1/64"]
+    hosts:
+      pc: ["192.168.1.50", "2001:db8:1::50"]
+  wg0:
+    fw: ["10.8.0.1/24", "fd12:3456:789a:8::1/64"]
+    hosts:
+      roadwarrior: ["10.8.0.2", "fd12:3456:789a:8::2"]
+
+firewall:
+  nftables_management_src: ["192.168.1.50", "2001:db8:1::50"]
+  nftables_zoneshost:
+    WAN:
+      devices: ["eth0"]
+      masq_src: ["0.0.0.0/0", "::/0"]
+    LAN:
+      devices: ["eth1"]
+    VPN:
+      devices: ["wg*"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+  nftables_forwardingshost:
+    - src: "VPN"
+      dest: "WAN"
+    - src: "VPN"
+      dest: "LAN"
+
+flows:
+  - name: "Everything is masqueraded"
+    from: [roadwarrior, pc]
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: fw@eth0

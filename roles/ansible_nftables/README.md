@@ -17,7 +17,7 @@ OpenWrt already has fw4, use `ansible_openwrtfirewall` there. For the same reaso
 - [Quick start](#quick-start)
 - [Host, group and default variables](#host-group-and-default-variables)
 - [IPv4 and IPv6](#ipv4-and-ipv6)
-- [Zones](#zones): [predefined zones](#predefined-zones), [own zones](#own-zones), [attributes](#zone-attributes), [input, forward and output](#input-forward-and-output), examples, [masquerading IPv6](#examples-ipv6-masquerading-for-ula-only), [with exceptions](#examples-masquerading-with-exceptions)
+- [Zones](#zones): [predefined zones](#predefined-zones), [own zones](#own-zones), [attributes](#zone-attributes), [input, forward and output](#input-forward-and-output), examples, [masquerading IPv6](#examples-ipv6-masquerading), [with exceptions](#examples-masquerading-with-exceptions)
 - [Forwardings](#forwardings)
 - [Rules](#rules): [attributes](#rule-attributes), [predefined rules](#predefined-rules), examples, [order](#order-matters)
 - [ICMPv6 and RFC 4890](#icmpv6-and-rfc-4890)
@@ -104,7 +104,7 @@ This includes negated entries: `"!192.168.1.25"` is every other IPv4 address, bu
 
 If no family is left the play stops, because the rule would never match.
 
-The only difference: `WAN` masquerades IPv4 by default, IPv6 needs `masq6: true`.
+The only difference: `WAN` masquerades all of IPv4, but only [ULA](#examples-ipv6-masquerading) of IPv6.
 
 ## Zones
 
@@ -116,14 +116,14 @@ A device can only be in one zone, unless the zones are told apart by `subnets`.
 
 The role ships six zones, the same ones as [ansible_openwrtfirewall](../ansible_openwrtfirewall/README.md). They are defined in `nftables_zonesdefault`:
 
-| Zone | Meant for | `input` | `forward` | `output` | `masq` | `mtu_fix` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `WAN` | Internet uplink | `REJECT` | `REJECT` | `ACCEPT` | yes | yes |
-| `LAN` | Your own clients | `ACCEPT` | `ACCEPT` | `ACCEPT` | no | no |
-| `DMZ` | Servers and services | `REJECT` | `REJECT` | `ACCEPT` | no | no |
-| `MGMT` | Management, e.g. IPMI, switches, access points | `REJECT` | `REJECT` | `ACCEPT` | no | no |
-| `GUESTS` | Guests, e.g. guest wifi | `REJECT` | `ACCEPT` | `ACCEPT` | no | no |
-| `NEIGHBOURS` | Links to neighbours | `REJECT` | `ACCEPT` | `ACCEPT` | no | no |
+| Zone | Meant for | `input` | `forward` | `output` | `masq` | `masq6` | `mtu_fix` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `WAN` | Internet uplink | `REJECT` | `REJECT` | `ACCEPT` | yes | [ULA only](#examples-ipv6-masquerading) | yes |
+| `LAN` | Your own clients | `ACCEPT` | `ACCEPT` | `ACCEPT` | no | no | no |
+| `DMZ` | Servers and services | `REJECT` | `REJECT` | `ACCEPT` | no | no | no |
+| `MGMT` | Management, e.g. IPMI, switches, access points | `REJECT` | `REJECT` | `ACCEPT` | no | no | no |
+| `GUESTS` | Guests, e.g. guest wifi | `REJECT` | `ACCEPT` | `ACCEPT` | no | no | no |
+| `NEIGHBOURS` | Links to neighbours | `REJECT` | `ACCEPT` | `ACCEPT` | no | no | no |
 
 **They are inactive until you attach a device.** Only the name and the devices are needed, everything else comes from the table:
 
@@ -337,17 +337,14 @@ nftables_zoneshost:
     disabled: true
 ```
 
-### Examples: IPv6 masquerading for ULA only
+### Examples: IPv6 masquerading
 
-WireGuard roadwarriors often have nothing but an [ULA](https://www.rfc-editor.org/rfc/rfc4193) address and need the IPv6 internet nevertheless. Masquerade the whole ULA space, hosts with a public address are still routed without NAT:
+Hosts with nothing but an [ULA](https://www.rfc-editor.org/rfc/rfc4193) address, e.g. WireGuard roadwarriors, can only use the IPv6 internet with masquerading. That is why `WAN` masquerades IPv6 by default, but only for ULA. Hosts with a public address keep it. A forwarding is all that is needed:
 
 ```yaml
 nftables_zoneshost:
   WAN:
     devices: ["eth0"]
-    masq6: true
-    # 0.0.0.0/0 keeps IPv4 masquerading, a missing family would not be masqueraded at all
-    masq_src: ["0.0.0.0/0", "fc00::/7"]
   VPN:
     devices: ["wg*"]
     input: "REJECT"
@@ -358,7 +355,36 @@ nftables_forwardingshost:
     dest: "WAN"
 ```
 
-With `masq6: true` and without `masq_src` all IPv6 traffic to `WAN` is masqueraded.
+These are the defaults of `WAN` that do it:
+
+```yaml
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+    masq: true
+    masq6: true
+    masq_src: ["0.0.0.0/0", "fc00::/7"]
+```
+
+No IPv6 masquerading at all:
+
+```yaml
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+    masq6: false
+```
+
+Masquerading for all of IPv6, including public addresses:
+
+```yaml
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+    masq_src: ["0.0.0.0/0", "::/0"]
+```
+
+If you set `masq_src` for `WAN` your list replaces the default, so mention both families. Own zones do not masquerade anything by default.
 
 ### Examples: masquerading with exceptions
 
@@ -368,8 +394,7 @@ With `masq6: true` and without `masq_src` all IPv6 traffic to `WAN` is masquerad
 nftables_zoneshost:
   WAN:
     devices: ["eth0"]
-    masq6: true
-    # all of IPv4 and ULA, except one ULA network that is routed without NAT
+    # all of IPv4 and ULA like the default, except one ULA network that is routed without NAT
     masq_src: ["0.0.0.0/0", "fc00::/7", "!fd12:3456:789a:99::/64"]
     # never towards the other site, neither IPv4 nor IPv6
     masq_dest: ["!198.51.100.0/24", "!2001:db8:50::/48"]
@@ -377,8 +402,8 @@ nftables_zoneshost:
 
 | `masq_src` or `masq_dest` with `masq` and `masq6` | IPv4 | IPv6 |
 | --- | --- | --- |
-| not set | everything | everything |
-| `["0.0.0.0/0", "fc00::/7"]` | everything | ULA only |
+| not set (own zones) | everything | everything |
+| `["0.0.0.0/0", "fc00::/7"]`, default of `masq_src` for `WAN` | everything | ULA only |
 | `["0.0.0.0/0", "!2001:db8:50::/48"]` | everything | everything except this network |
 | `["!198.51.100.0/24", "!2001:db8:50::/48"]` | everything except this network | everything except this network |
 | `["!2001:db8:50::/48"]` | **nothing** | everything except this network |
@@ -452,7 +477,7 @@ Lists can not be merged, so to get rid of the predefined one set `nftables_forwa
 | `icmp_type` | Together with `proto: icmp` |
 | `src_mac` | Source MAC address |
 | `ipset` | Name of an ipset, `"!name"` negates, `"name dest"` matches the destination |
-| `limit`, `limit_burst` | e.g. `10/minute` |
+| `limit`, `limit_burst` | e.g. `10/minute`. `limit_burst` is the number of packets that may arrive at once, default is 5 or, for limits per second, the limit itself |
 | `log`, `counter`, `enabled` | Boolean |
 | `extra` | Raw nftables match, e.g. `ip dscp 0x10` |
 
@@ -684,6 +709,28 @@ The default rules follow [RFC 4890](https://www.rfc-editor.org/rfc/rfc4890), for
 *policy* means that the zones and forwardings decide, like for any other traffic.
 
 Errors that belong to a known connection are always accepted and are not subject to the limit. ICMPv6 is exempt from `nftables_default_drop_invalid`, because connection tracking considers several of these types invalid.
+
+RFC 4890 lists errors and echo as "Traffic That Must Not Be Dropped", for forwarded traffic as well (section 4.3.1). So IPv6 ping passes between **all** zones, also from `WAN` to `LAN`, no matter what zones, forwardings and rules of a zone say. IPv4 ping is only forwarded where the zones allow it.
+
+To forward IPv4 ping everywhere, too:
+
+```yaml
+nftables_ruleshost:
+  "Ping everywhere":
+    src: "*"
+    dest: "*"
+    proto: "icmp"
+    icmp_type: "echo-request"
+    target: "ACCEPT"
+```
+
+The other way round, against the RFC: the zones decide about IPv6 ping like they do for IPv4. Your list replaces the default one, so keep the errors in it, IPv6 does not work without them:
+
+```yaml
+nftables_ruleshost:
+  "Allow ICMPv6 forward":
+    icmp_type: ["destination-unreachable", "packet-too-big", "time-exceeded", "parameter-problem"]
+```
 
 All of these are default rules and can be changed by their name, see `nftables_rulesdefault`. Examples:
 

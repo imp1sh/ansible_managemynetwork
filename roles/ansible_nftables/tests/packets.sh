@@ -95,6 +95,12 @@ icmp6 wan lan 2001:db8:b::99 64 "4.3.5 not forwarded, WAN to LAN" none 100 101 1
 icmp6 lan wan 2001:db8:a::2 64 "4.3.5 not forwarded, LAN to WAN" none 100 101 127 138 139 140 200 201 255
 icmp6 dmz lan 2001:db8:b::99 64 "forwarding rules do not depend on the zone" "1 2 3 4 128 129 144" 1 2 3 4 128 129 138 144 255
 
+# different senders, so that every packet counts for the limit
+for i in $(seq 10 59); do ip -n wan addr add 2001:db8:a::$i/64 dev xeth0 nodad; done
+ip netns exec lan python3 peer.py count-icmp6 >"$tmp/burst" & pid=$!; sleep 0.4
+ip netns exec wan python3 peer.py burst-icmp6 2001:db8:b::99 $(printf '2001:db8:a::%s ' $(seq 10 59)); wait $pid
+if [ "$(cat "$tmp/burst")" = 50 ]; then echo "ok    a burst of 50 pings is within 1000/second"; else echo "FAIL  only $(cat "$tmp/burst") of 50 pings in a burst arrived"; failed=1; fi
+
 ip netns exec fw nft add table inet f2b-table
 load server
 if ip netns exec fw nft list tables | grep -q f2b-table; then echo "ok    foreign tables survive"; else echo "FAIL  foreign table is gone"; failed=1; fi

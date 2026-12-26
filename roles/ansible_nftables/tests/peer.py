@@ -48,6 +48,27 @@ elif cmd == "listen-icmp6":
                 types.add(data[0])
     except TimeoutError:
         print(*sorted(types))
+elif cmd == "burst-icmp6":
+    # target source...: one echo request per source, all at once
+    socks = []
+    for source in sys.argv[3:]:
+        s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+        s.bind((source, 0))
+        socks.append(s)
+    for s in socks:
+        s.sendto(bytes([128, 0, 0, 0, 0, 0, 0, 0]) + b"BURST", (sys.argv[2], 0))
+elif cmd == "count-icmp6":
+    # prints the number of different senders
+    s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+    s.settimeout(1.5)
+    senders = set()
+    try:
+        while True:
+            data, peer = s.recvfrom(2000)
+            if data[0] == 128 and data[8:13] == b"BURST":
+                senders.add(peer[0])
+    except TimeoutError:
+        print(len(senders))
 elif cmd == "listen-udp":
     s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
     s.bind(("::", int(sys.argv[2])))

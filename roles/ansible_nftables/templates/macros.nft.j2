@@ -56,6 +56,12 @@ meta l4proto {{ nftset(protos) }} {% elif sports or dports -%}
 limit rate {{ (rate | string).split('/')[0] }}/{{ unit }} {% if burst %}burst {{ burst }} packets {% endif -%}
 {%- endmacro %}
 
+{# nft only allows a burst of 5 packets on its own, no matter how high the rate is. Allow what fits into one second #}
+{% macro burst(rate) -%}
+{% set number, unit = (rate | string).split('/') -%}
+{{ [number | int, 5] | max if unit[0] == 's' }}
+{%- endmacro %}
+
 {% macro loglimit() -%}
 {% if nftables_log_limit %}{{ limit(nftables_log_limit) }}{% endif -%}
 {%- endmacro %}
@@ -135,6 +141,6 @@ limit rate {{ (rate | string).split('/')[0] }}/{{ unit }} {% if burst %}burst {{
 {% if r.log | default(false) | bool %}
 		{{ match | trim }}{{ ' ' if match | trim }}{{ loglimit() }}log prefix "{{ name }}: "
 {% endif %}
-		{{ match | trim }}{{ ' ' if match | trim }}{% if r.limit is defined %}{{ limit(r.limit, r.limit_burst | default('')) }}{% endif %}{% if r.counter | default(false) | bool %}counter {% endif %}{{ 'jump ' ~ (r.target | lower) ~ '_to_' ~ jump if jump else verdict(r.target) }} comment "{{ name }}"
+		{{ match | trim }}{{ ' ' if match | trim }}{% if r.limit is defined %}{{ limit(r.limit, r.limit_burst | default(burst(r.limit))) }}{% endif %}{% if r.counter | default(false) | bool %}counter {% endif %}{{ 'jump ' ~ (r.target | lower) ~ '_to_' ~ jump if jump else verdict(r.target) }} comment "{{ name }}"
 {% endfor %}
 {% endmacro %}

@@ -307,6 +307,34 @@ flows:
     port: [59999, 60011]
     expect: reject
 
+  # ---- ping ----
+  - name: "Whoever may access a zone may ping it"
+    from: pc
+    to: [internet, web, laptop]
+    proto: icmp
+    expect: accept
+  - name: "Whoever may access a zone may ping it"
+    from: guest
+    to: internet
+    proto: icmp
+    expect: accept
+  - name: "IPv6 ping must not be dropped between any zones (RFC 4890, 4.3.1)"
+    from: internet
+    to: [pc, web, guest, switch1, roadwarrior]
+    proto: icmp
+    expect: {ipv4: reject, ipv6: accept}
+  - name: "IPv6 ping must not be dropped between any zones (RFC 4890, 4.3.1)"
+    from: [web, guest]
+    to: [pc, switch1]
+    proto: icmp
+    expect: {ipv4: reject, ipv6: accept}
+  # rules for all zones are evaluated before those of a zone
+  - name: "IPv6 ping must not be dropped between any zones (RFC 4890, 4.3.1)"
+    from: blocked
+    to: web
+    proto: icmp
+    expect: {ipv4: drop, ipv6: accept}
+
   # ---- no zone ----
   - name: "An interface without a zone gets the global policies"
     from: stranger
