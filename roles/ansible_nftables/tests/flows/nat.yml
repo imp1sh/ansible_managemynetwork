@@ -1,0 +1,250 @@
+---
+# DNAT, SNAT, masquerading, reflection and MSS clamping, everything for IPv4 and
+# IPv6. For lists with addresses of one family only see families.yml.
+network:
+  eth0:
+    fw: ["203.0.113.1/24", "2001:db8:a::1/64"]
+    # an uplink with a smaller MTU, like PPPoE
+    mtu: 1400
+    aliases:
+      cloud_public: ["203.0.113.10", "2001:db8:a::10"]
+      mail_public: ["203.0.113.25", "2001:db8:a::25"]
+    hosts:
+      internet: ["203.0.113.2", "2001:db8:a::2"]
+      partner: ["203.0.113.50", "2001:db8:a::50"]
+  eth1:
+    fw: ["192.168.1.1/24", "2001:db8:1::1/64"]
+    hosts:
+      pc: ["192.168.1.50", "2001:db8:1::50"]
+      nas: ["192.168.1.10", "2001:db8:1::10"]
+  eth2:
+    fw: ["192.168.20.1/24", "2001:db8:20::1/64"]
+    hosts:
+      web: ["192.168.20.80", "2001:db8:20::80"]
+      mail: ["192.168.20.25", "2001:db8:20::25"]
+
+firewall:
+  nftables_management_src: ["192.168.1.50", "2001:db8:1::50"]
+  nftables_zoneshost:
+    WAN:
+      devices: ["eth0"]
+      masq6: true
+      masq_src: ["192.168.1.0/24", "2001:db8:1::/64"]
+      masq_dest: ["!203.0.113.50", "!2001:db8:a::50"]
+    LAN:
+      devices: ["eth1"]
+    DMZ:
+      devices: ["eth2"]
+  nftables_forwardingshost:
+    - src: "DMZ"
+      dest: "WAN"
+  nftables_redirectshost:
+    "Web":
+      src: "WAN"
+      src_dport: 8080
+      dest: "DMZ"
+      dest_ip: ["192.168.20.80", "2001:db8:20::80"]
+      dest_port: 80
+      proto: "tcp"
+    "Mail":
+      src: "WAN"
+      src_dip: ["203.0.113.25", "2001:db8:a::25"]
+      src_dport: "25 465 993"
+      dest: "DMZ"
+      dest_ip: ["192.168.20.25", "2001:db8:20::25"]
+      proto: "tcp"
+    "Game server":
+      src: "WAN"
+      src_dport: "27000-27010"
+      dest: "DMZ"
+      dest_ip: ["192.168.20.80", "2001:db8:20::80"]
+      proto: "udp"
+    # proto defaults to tcp and udp
+    "Partner only":
+      src: "WAN"
+      src_ip: ["203.0.113.50", "2001:db8:a::50"]
+      src_dport: 5000
+      dest: "DMZ"
+      dest_ip: ["192.168.20.80", "2001:db8:20::80"]
+      dest_port: 6000
+    "Cloud":
+      src: "WAN"
+      src_dip: ["203.0.113.10", "2001:db8:a::10"]
+      src_dport: 443
+      dest: "LAN"
+      dest_ip: ["192.168.1.10", "2001:db8:1::10"]
+      proto: "tcp"
+      reflection_subnets: ["192.168.1.0/24", "2001:db8:1::/64"]
+    "Local port":
+      src: "WAN"
+      src_dport: 2222
+      dest_port: 2022
+      proto: "tcp"
+    "Mailserver has its own address":
+      target: "SNAT"
+      dest: "WAN"
+      src_ip: ["192.168.20.25", "2001:db8:20::25"]
+      src_dip: ["203.0.113.25", "2001:db8:a::25"]
+    # only for one destination port
+    "Webhooks":
+      target: "SNAT"
+      dest: "WAN"
+      src_ip: ["192.168.20.80", "2001:db8:20::80"]
+      src_dip: ["203.0.113.10", "2001:db8:a::10"]
+      dest_port: 443
+      proto: "tcp"
+
+flows:
+  # ---- DNAT ----
+  # Without seen_as the target has to see the real address of the client
+  - name: "DNAT to another port"
+    from: internet
+    to: fw
+    port: 8080
+    expect: accept
+    arrives_at: "web:80"
+  - name: "DNAT of several ports of one public address"
+    from: internet
+    to: mail_public
+    port: [25, 465, 993]
+    expect: accept
+    arrives_at: mail
+  - name: "DNAT applies to its public address only"
+    from: internet
+    to: [fw, cloud_public]
+    port: 25
+    expect: reject
+  - name: "DNAT of an UDP port range, including its borders"
+    from: internet
+    to: fw
+    proto: udp
+    port: [27000, 27010]
+    expect: accept
+    arrives_at: web
+  - name: "DNAT of an UDP port range, including its borders"
+    from: internet
+    to: fw
+    proto: udp
+    port: [26999, 27011]
+    expect: reject
+  - name: "DNAT for one client, TCP and UDP"
+    from: partner
+    to: fw
+    proto: [tcp, udp]
+    port: 5000
+    expect: accept
+    arrives_at: "web:6000"
+  - name: "DNAT for one client, TCP and UDP"
+    from: internet
+    to: fw
+    proto: [tcp, udp]
+    port: 5000
+    expect: reject
+  - name: "DNAT to a port of this host"
+    from: internet
+    to: fw
+    port: 2222
+    expect: accept
+    arrives_at: "fw:2022"
+  - name: "DNAT opens nothing else"
+    from: internet
+    to: fw
+    port: [80, 2022, 6000]
+    expect: reject
+  - name: "DNAT opens nothing else"
+    from: internet
+    to: web
+    proto: [tcp, udp]
+    port: [80, 6000, 8080, 27000]
+    expect: reject
+  - name: "DNAT opens nothing else"
+    from: internet
+    to: [nas, pc, mail]
+    port: [25, 443]
+    expect: reject
+
+  # ---- reflection ----
+  - name: "Public address from the outside, the client address is kept"
+    from: internet
+    to: cloud_public
+    port: 443
+    expect: accept
+    arrives_at: nas
+  - name: "Public address from the inside (reflection)"
+    from: pc
+    to: cloud_public
+    port: 443
+    expect: accept
+    arrives_at: nas
+    seen_as: fw@eth1
+  - name: "Direct access from the inside is not touched"
+    from: pc
+    to: nas
+    port: 443
+    expect: accept
+
+  # ---- masquerading and SNAT ----
+  - name: "Masquerading"
+    from: pc
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: fw@eth0
+  - name: "Ping through masquerading"
+    from: pc
+    to: internet
+    proto: icmp
+    expect: accept
+  - name: "No masquerading for excluded destinations (masq_dest)"
+    from: pc
+    to: partner
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+  - name: "No masquerading for other sources (masq_src)"
+    from: web
+    to: internet
+    proto: [tcp, udp]
+    port: 80
+    expect: accept
+  - name: "No masquerading between internal zones"
+    from: fw
+    to: web
+    port: 80
+    expect: accept
+  - name: "SNAT with a fixed address"
+    from: mail
+    to: [internet, partner]
+    proto: [tcp, udp]
+    port: 25
+    expect: accept
+    seen_as: mail_public
+  - name: "SNAT for one destination port"
+    from: web
+    to: internet
+    port: 443
+    expect: accept
+    seen_as: cloud_public
+  - name: "SNAT for one destination port"
+    from: web
+    to: internet
+    proto: udp
+    port: 443
+    expect: accept
+
+  # ---- MSS clamping ----
+  - name: "MSS is reduced to the MTU of the uplink, in both directions"
+    from: pc
+    to: internet
+    port: 80
+    expect: accept
+    seen_as: fw@eth0
+    clamped_to_mtu: 1400
+  - name: "MSS is reduced to the MTU of the uplink, in both directions"
+    from: internet
+    to: fw
+    port: 8080
+    expect: accept
+    arrives_at: "web:80"
+    clamped_to_mtu: 1400

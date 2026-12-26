@@ -1,0 +1,329 @@
+---
+# A router with nine interfaces and six zones. IPv4 is masqueraded towards
+# WAN, IPv6 is routed. For everything about NAT see nat.yml.
+network:
+  eth0:
+    fw: ["203.0.113.1/24", "2001:db8:a::1/64"]
+    hosts:
+      internet: ["203.0.113.2", "2001:db8:a::2"]
+      blocked: ["203.0.113.66", "2001:db8:a::66"]
+  eth1:
+    fw: ["192.168.1.1/24", "2001:db8:1::1/64"]
+    hosts:
+      pc: ["192.168.1.50", "2001:db8:1::50"]
+      printer: ["192.168.1.60", "2001:db8:1::60"]
+  eth2:
+    fw: ["192.168.2.1/24", "2001:db8:2::1/64"]
+    hosts:
+      laptop: ["192.168.2.51", "2001:db8:2::51"]
+  eth3.20:
+    fw: ["192.168.20.1/24", "2001:db8:20::1/64"]
+    hosts:
+      web: ["192.168.20.80", "2001:db8:20::80"]
+      db: ["192.168.20.33", "2001:db8:20::33"]
+  eth3.30:
+    fw: ["192.168.30.1/24", "2001:db8:30::1/64"]
+    hosts:
+      guest: ["192.168.30.7", "2001:db8:30::7"]
+  eth3.31:
+    fw: ["192.168.31.1/24", "2001:db8:31::1/64"]
+    hosts:
+      visitor: ["192.168.31.8", "2001:db8:31::8"]
+  eth4:
+    fw: ["192.168.99.1/24", "2001:db8:99::1/64"]
+    hosts:
+      admin: ["192.168.99.10", "2001:db8:99::10"]
+      switch1: ["192.168.99.20", "2001:db8:99::20"]
+  wg0:
+    fw: ["10.8.0.1/24", "2001:db8:8::1/64"]
+    hosts:
+      roadwarrior: ["10.8.0.2", "2001:db8:8::2"]
+  # belongs to no zone
+  eth5:
+    fw: ["192.168.50.1/24", "2001:db8:50::1/64"]
+    hosts:
+      stranger: ["192.168.50.5", "2001:db8:50::5"]
+
+firewall:
+  nftables_management_src: ["192.168.99.10", "2001:db8:99::10"]
+  nftables_zoneshost:
+    WAN:
+      devices: ["eth0"]
+      input: "DROP"
+    LAN:
+      devices: ["eth1", "eth2"]
+    DMZ:
+      devices: ["eth3.20"]
+    GUESTS:
+      devices: ["eth3.30", "eth3.31"]
+      forward: "DROP"
+    MGMT:
+      devices: ["eth4"]
+    VPN:
+      devices: ["wg*"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+  nftables_forwardingshost:
+    - src: "LAN"
+      dest: "DMZ"
+    - src: "GUESTS"
+      dest: "WAN"
+    - src: "VPN"
+      dest: "LAN"
+  nftables_ipsetshost:
+    blocklist:
+      entries: ["203.0.113.66", "2001:db8:a::66"]
+  nftables_ruleshost:
+    "Block SMB between all zones":
+      src: "*"
+      dest: "*"
+      proto: "tcp"
+      dest_port: 445
+      target: "REJECT"
+    "Blocklist":
+      src: "WAN"
+      dest: "*"
+      ipset: "blocklist"
+      proto: "any"
+      target: "DROP"
+    "HTTPS to the webserver":
+      src: "WAN"
+      dest: "DMZ"
+      dest_ip: ["192.168.20.80", "2001:db8:20::80"]
+      proto: "tcp"
+      dest_port: 443
+      target: "ACCEPT"
+    "Printer has no internet":
+      src: "LAN"
+      src_ip: ["192.168.1.60", "2001:db8:1::60"]
+      dest: "WAN"
+      proto: "any"
+      target: "REJECT"
+    "DNS from GUESTS":
+      src: "GUESTS"
+      dest_port: 53
+      target: "ACCEPT"
+    "WireGuard":
+      src: "WAN"
+      proto: "udp"
+      dest_port: 51820
+      target: "ACCEPT"
+    "VPN to the switches":
+      src: "VPN"
+      dest: "MGMT"
+      proto: "tcp"
+      dest_port: [22, 443]
+      target: "ACCEPT"
+    "Mosh":
+      src: "VPN"
+      proto: "udp"
+      dest_port: "60000:60010"
+      target: "ACCEPT"
+    "No mail from this host":
+      dest: "WAN"
+      proto: "tcp"
+      dest_port: 25
+      target: "REJECT"
+
+flows:
+  # ---- from LAN ----
+  - name: "LAN may use the internet"
+    from: [pc, laptop]
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: {ipv4: fw@eth0}
+  - name: "LAN may access this host and the DMZ"
+    from: pc
+    to: [fw, web, db]
+    proto: [tcp, udp]
+    port: 5432
+    expect: accept
+  - name: "Both networks of LAN reach each other (forward ACCEPT)"
+    from: laptop
+    to: pc
+    port: 9100
+    expect: accept
+  - name: "LAN may not access anything else"
+    from: pc
+    to: [guest, switch1, roadwarrior, stranger]
+    proto: [tcp, udp]
+    port: 443
+    expect: reject
+  - name: "The printer may use the DMZ, but not the internet"
+    from: printer
+    to: web
+    port: 80
+    expect: accept
+  - name: "The printer may use the DMZ, but not the internet"
+    from: printer
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: reject
+  - name: "SMB is blocked although the forwarding allows everything"
+    from: pc
+    to: [web, internet]
+    port: 445
+    expect: reject
+
+  # ---- from WAN ----
+  - name: "Only HTTPS of the webserver is public"
+    from: internet
+    to: web
+    port: 443
+    expect: accept
+  - name: "Only HTTPS of the webserver is public"
+    from: internet
+    to: web
+    port: [80, 22]
+    expect: reject
+  - name: "Only HTTPS of the webserver is public"
+    from: internet
+    to: [db, pc, guest, switch1, roadwarrior]
+    port: 443
+    expect: reject
+  - name: "TCP rule does not open UDP"
+    from: internet
+    to: web
+    proto: udp
+    port: 443
+    expect: reject
+  - name: "The blocklist wins over the public webserver"
+    from: blocked
+    to: web
+    port: 443
+    expect: drop
+  - name: "This host is silent towards WAN (input DROP), except WireGuard and ping"
+    from: internet
+    to: fw
+    port: [22, 443, 51820]
+    expect: drop
+  - name: "This host is silent towards WAN (input DROP), except WireGuard and ping"
+    from: internet
+    to: fw
+    proto: udp
+    port: 51820
+    expect: accept
+  - name: "This host is silent towards WAN (input DROP), except WireGuard and ping"
+    from: internet
+    to: fw
+    proto: icmp
+    expect: accept
+  - name: "The address of another zone is protected as well"
+    from: internet
+    to: fw@eth1
+    port: 443
+    expect: drop
+
+  # ---- DMZ ----
+  - name: "The DMZ can not open any connection"
+    from: web
+    to: [pc, internet, guest, switch1]
+    proto: [tcp, udp]
+    port: 443
+    expect: reject
+  - name: "The DMZ can not open any connection"
+    from: web
+    to: fw
+    port: 22
+    expect: reject
+
+  # ---- GUESTS ----
+  - name: "Guests may use the internet"
+    from: [guest, visitor]
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: {ipv4: fw@eth0}
+  - name: "Guests may only use DNS of this host"
+    from: guest
+    to: fw
+    proto: [tcp, udp]
+    port: 53
+    expect: accept
+  - name: "Guests may only use DNS of this host"
+    from: guest
+    to: [fw, fw@eth1]
+    port: [22, 443]
+    expect: reject
+  - name: "Guest networks are isolated from each other (forward DROP)"
+    from: guest
+    to: visitor
+    proto: [tcp, udp]
+    port: 443
+    expect: drop
+  - name: "Guests have no access to internal zones"
+    from: guest
+    to: [pc, web, switch1, roadwarrior]
+    port: 443
+    expect: reject
+
+  # ---- MGMT and VPN ----
+  - name: "Only the admin may use SSH of this host"
+    from: admin
+    to: fw
+    port: 22
+    expect: accept
+  - name: "Only the admin may use SSH of this host"
+    from: [switch1, guest, roadwarrior]
+    to: fw
+    port: 22
+    expect: reject
+  - name: "VPN to LAN and to the switches"
+    from: roadwarrior
+    to: pc
+    proto: [tcp, udp]
+    port: 9100
+    expect: accept
+  - name: "VPN to LAN and to the switches"
+    from: roadwarrior
+    to: switch1
+    port: [22, 443]
+    expect: accept
+  - name: "VPN to nowhere else"
+    from: roadwarrior
+    to: switch1
+    port: 80
+    expect: reject
+  - name: "VPN to nowhere else"
+    from: roadwarrior
+    to: [internet, web]
+    port: 443
+    expect: reject
+  - name: "Port range, including its borders"
+    from: roadwarrior
+    to: fw
+    proto: udp
+    port: [60000, 60010]
+    expect: accept
+  - name: "Port range, including its borders"
+    from: roadwarrior
+    to: fw
+    proto: udp
+    port: [59999, 60011]
+    expect: reject
+
+  # ---- no zone ----
+  - name: "An interface without a zone gets the global policies"
+    from: stranger
+    to: [fw, pc, internet]
+    proto: [tcp, udp]
+    port: 443
+    expect: reject
+
+  # ---- from this host ----
+  - name: "This host may connect everywhere, but not send mail to WAN"
+    from: fw
+    to: [internet, pc, web, guest, switch1, stranger]
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+  - name: "This host may connect everywhere, but not send mail to WAN"
+    from: fw
+    to: internet
+    port: 25
+    expect: reject

@@ -1,0 +1,63 @@
+---
+# Everything that narrows a rule or zone. If one of these attributes gets lost,
+# the ruleset is still valid but wider than intended.
+nftables_ipsetshost:
+  blocked:
+    family: "ipv4"
+    entries: ["203.0.113.66"]
+nftables_zoneshost:
+  WAN:
+    devices: "eth0"
+    output: "REJECT"
+    masq_src: "172.16.33.99"
+  INSIDE:
+    devices: ["eth1", "eth2"]
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+nftables_forwardingshost:
+  - src: "INSIDE"
+    dest: "WAN"
+    family: "ipv4"
+nftables_ruleshost:
+  "Everybody but one address":
+    src: "WAN"
+    src_ip: "!203.0.113.66"
+    proto: "tcp"
+    dest_port: 5432
+    target: "ACCEPT"
+  "Everybody but the ipset":
+    src: "WAN"
+    ipset: "!blocked"
+    proto: "tcp"
+    dest_port: 6005
+    target: "ACCEPT"
+  "Every port but one":
+    src: "INSIDE"
+    src_ip: "172.16.33.16"
+    proto: "tcp"
+    dest_port: "!9999"
+    target: "ACCEPT"
+  "One MAC address":
+    src: "INSIDE"
+    src_mac: "02:00:00:00:00:99"
+    proto: "tcp"
+    dest_port: 6011
+    target: "ACCEPT"
+  "One connection per hour":
+    src: "WAN"
+    proto: "tcp"
+    dest_port: 80
+    limit: "1/hour"
+    limit_burst: 1
+    target: "ACCEPT"
+  "Updates":
+    dest: "WAN"
+    proto: "tcp"
+    dest_port: 443
+    target: "ACCEPT"
+  "ICMPv6 of this host":
+    family: "ipv6"
+    dest: "WAN"
+    proto: "icmp"
+    target: "ACCEPT"

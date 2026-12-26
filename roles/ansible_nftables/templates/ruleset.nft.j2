@@ -19,24 +19,36 @@
 {% endif %}
 {% endfor %}
 {% set forwardings = _nftables_forwardings | selectattr('src', 'in', zones) | selectattr('dest', 'in', zones) | list %}
-{# redirects with normalised attributes #}
+{# redirects with normalised attributes, one entry per address family #}
 {% set redirects = [] %}
 {% for name, r in _nftables_redirects.items() if r.enabled | default(true) | bool %}
 {% if r.src | default(r.dest) not in zones or r.dest | default(r.src) not in zones %}
 {% set _ = skipped.append(name) %}
 {% else %}
-{% set addrs = [r.dest_ip | default([]), r.src_dip | default([]), r.src_ip | default([])] | flatten | list %}
+{% set lists = [[r.dest_ip | default([])] | flatten, [r.src_dip | default([])] | flatten, [r.src_ip | default([])] | flatten] | select | list %}
+{% set family = r.family | default('any') %}
+{# without any address or family a single dual stack entry (0) is enough #}
+{% for fam in ([4, 6] if lists or family != 'any' else [0]) if family in ['any', 'ipv' ~ fam] and fw.common(lists, fam) %}
+{% set mine = {} %}
+{% for key in ['src_ip', 'src_dip', 'dest_ip', 'reflection_subnets'] %}
+{% set all = [r[key] | default([])] | flatten %}
+{% set _ = mine.update({key: (all | select('search', ':') if fam == 6 else all | reject('search', ':')) | list}) %}
+{% endfor %}
 {% set _ = redirects.append({
   'name': name,
   'r': r,
   'target': r.target | default('DNAT'),
-  'fam': 0 if not addrs else 6 if ':' in addrs[0] else 4,
-  'src_ip': [r.src_ip | default([])] | flatten | list,
+  'fam': fam,
+  'src_ip': mine.src_ip,
+  'src_dip': mine.src_dip | first | default(''),
+  'dest_ips': mine.dest_ip,
+  'dest_ip': mine.dest_ip | first | default(''),
   'protos': [r.proto | default(['tcp', 'udp'])] | flatten | map('split') | flatten | unique | list,
   'sdports': (r.src_dport | default('')) | string | split,
   'dports': (r.dest_port | default(r.src_dport | default(''))) | string | split,
-  'reflection': [r.reflection_subnets | default([])] | flatten | list
+  'reflection': mine.reflection_subnets
 }) %}
+{% endfor %}
 {% endif %}
 {% endfor %}
 {% set dnats = redirects | selectattr('target', 'eq', 'DNAT') | list %}
@@ -67,18 +79,22 @@ delete table inet {{ nftables_table }}
 {{ fw.includes('ruleset-pre') }}{# #}
 table inet {{ nftables_table }} {
 {% for name, set in _nftables_ipsets.items() %}
-	set {{ name }} {
-		type {{ 'ipv6_addr' if set.family == 'ipv6' else 'ipv4_addr' }}
+{% set entries = [set.entries | default([])] | flatten | list %}
+{% for fam in fw.setfamilies(name) | trim | split %}
+{% set mine = (entries | select('search', ':') if fam == '6' else entries | reject('search', ':')) | list %}
+	set {{ name }}_v{{ fam }} {
+		type ipv{{ fam }}_addr
 		flags interval
 		auto-merge
 {% if set.comment is defined %}
 		comment "{{ set.comment }}"
 {% endif %}
-{% if set.entries | default([]) %}
-		elements = { {{ [set.entries] | flatten | join(', ') }} }
+{% if mine %}
+		elements = { {{ mine | join(', ') }} }
 {% endif %}
 	}
 
+{% endfor %}
 {% endfor %}
 {{ fw.includes('table-pre') }}{# #}
 	#
@@ -191,8 +207,8 @@ table inet {{ nftables_table }} {
 {% for rname, r, jump in chains['input_' ~ name] | default([]) %}
 {{ fw.traffic(rname, r, jump) }}{# #}
 {% endfor %}
-{% for d in dnats if d.r.src == name and d.r.dest_ip is not defined %}
-		ct status dnat {{ fw.l4(d.protos, [], d.dports) }}accept comment "{{ d.name }}"
+{% for d in dnats if d.r.src == name and not d.dest_ip %}
+		{{ 'meta nfproto ipv' ~ d.fam ~ ' ' if d.fam }}ct status dnat {{ fw.l4(d.protos, [], d.dports) }}accept comment "{{ d.name }}"
 {% endfor %}
 {{ fw.includes('chain-post', 'input_' ~ name) }}{# #}
 		jump {{ zone.input | lower }}_from_{{ name }}
@@ -215,8 +231,8 @@ table inet {{ nftables_table }} {
 {% for f in forwardings if f.src == name and f.enabled | default(true) | bool %}
 		{{ 'meta nfproto ' ~ f.family ~ ' ' if f.family | default('any') != 'any' }}jump accept_to_{{ f.dest }} comment "Accept {{ name }} to {{ f.dest }} forwarding"
 {% endfor %}
-{% for d in dnats if d.r.dest_ip is defined and (d.r.src == name or (d.reflection and d.r.dest == name)) %}
-		ct status dnat {{ fw.addr('daddr', [d.r.dest_ip], d.fam) }}{{ fw.l4(d.protos, [], d.dports) }}jump accept_to_{{ d.r.dest }} comment "{{ d.name }}"
+{% for d in dnats if d.dest_ip and (d.r.src == name or (d.reflection and d.r.dest == name)) %}
+		ct status dnat {{ fw.addr('daddr', [d.dest_ip], d.fam) }}{{ fw.l4(d.protos, [], d.dports) }}jump accept_to_{{ d.r.dest }} comment "{{ d.name }}"
 {% endfor %}
 {% if zone.accept_dnat | default(false) | bool %}
 		ct status dnat accept comment "Accept port forwards of other tables, e.g. containers"
@@ -285,10 +301,10 @@ table inet {{ nftables_table }} {
 {% for proto in d.protos %}
 {% set saddr = d.reflection if reflect else d.src_ip %}
 {# without src_dip only packets addressed to this host are redirected #}
-{% set daddr = fw.addr('daddr', [d.r.src_dip], d.fam) if d.r.src_dip is defined else 'fib daddr type local ' %}
+{% set daddr = fw.addr('daddr', [d.src_dip], d.fam) if d.src_dip else 'fib daddr type local ' %}
 {% set l3 = 'ip6' if d.fam == 6 else 'ip' %}
 {% set port = ':' ~ (d.r.dest_port | string | replace(':', '-')) if d.r.dest_port is defined else '' %}
-		{%+ if d.fam and not saddr and d.r.src_dip is not defined %}meta nfproto ipv{{ d.fam }} {% endif %}{{ fw.addr('saddr', saddr, d.fam) if saddr }}{{ daddr }}{{ fw.l4([proto], [], d.sdports) }}{{ 'counter ' if d.r.counter | default(false) | bool }}{% if d.r.dest_ip is defined %}dnat {{ l3 }} to {{ '[' ~ d.r.dest_ip ~ ']' if d.fam == 6 and port else d.r.dest_ip }}{{ port }}{% else %}redirect to {{ port }}{% endif %} comment "{{ d.name }}{{ ' (reflection)' if reflect }}"
+		{%+ if d.fam and not saddr and not d.src_dip %}meta nfproto ipv{{ d.fam }} {% endif %}{{ fw.addr('saddr', saddr, d.fam) if saddr }}{{ daddr }}{{ fw.l4([proto], [], d.sdports) }}{{ 'counter ' if d.r.counter | default(false) | bool }}{% if d.dest_ip %}dnat {{ l3 }} to {{ '[' ~ d.dest_ip ~ ']' if d.fam == 6 and port else d.dest_ip }}{{ port }}{% else %}redirect to {{ port }}{% endif %} comment "{{ d.name }}{{ ' (reflection)' if reflect }}"
 {% endfor %}
 {% endfor %}
 {{ fw.includes('chain-post', 'dstnat_' ~ name) }}{# #}
@@ -299,16 +315,19 @@ table inet {{ nftables_table }} {
 	chain srcnat_{{ name }} {
 {{ fw.includes('chain-pre', 'srcnat_' ~ name) }}{# #}
 {% for s in snats if s.r.dest == name %}
-{% set daddr = [s.r.dest_ip | default([])] | flatten | list %}
-		{{ fw.addr('saddr', s.src_ip, s.fam) }}{{ fw.addr('daddr', daddr, s.fam) if daddr }}{{ fw.l4(s.protos if s.r.proto is defined or s.r.dest_port is defined else [], [], (s.r.dest_port | default('')) | string | split) }}{{ 'counter ' if s.r.counter | default(false) | bool }}snat {{ 'ip6' if s.fam == 6 else 'ip' }} to {{ s.r.src_dip }} comment "{{ s.name }}"
+		{{ fw.addr('saddr', s.src_ip, s.fam) }}{{ fw.addr('daddr', s.dest_ips, s.fam) }}{{ fw.l4(s.protos if s.r.proto is defined or s.r.dest_port is defined else [], [], (s.r.dest_port | default('')) | string | split) }}{{ 'counter ' if s.r.counter | default(false) | bool }}snat {{ 'ip6' if s.fam == 6 else 'ip' }} to {{ s.src_dip }} comment "{{ s.name }}"
 {% endfor %}
 {% for d in dnats if d.reflection and d.r.dest == name %}
-		{{ fw.addr('saddr', d.reflection, d.fam) }}{{ fw.addr('daddr', [d.r.dest_ip], d.fam) }}ct original {{ 'ip6' if d.fam == 6 else 'ip' }} daddr {{ d.r.src_dip }} {{ fw.l4(d.protos, [], d.dports) }}masquerade comment "{{ d.name }} (reflection)"
+		{{ fw.addr('saddr', d.reflection, d.fam) }}{{ fw.addr('daddr', [d.dest_ip], d.fam) }}ct original {{ 'ip6' if d.fam == 6 else 'ip' }} daddr {{ d.src_dip }} {{ fw.l4(d.protos, [], d.dports) }}masquerade comment "{{ d.name }} (reflection)"
 {% endfor %}
 {% for fam in ([4] if zone.masq | default(false) | bool else []) + ([6] if zone.masq6 | default(false) | bool else []) %}
 {% set msrc = [zone.masq_src | default([])] | flatten | list %}
 {% set mdst = [zone.masq_dest | default([])] | flatten | list %}
+{% if fw.common([msrc, mdst] | select | list, fam) %}
 		meta nfproto ipv{{ fam }} {{ fw.addr('saddr', msrc, fam) }}{{ fw.addr('daddr', mdst, fam) }}masquerade comment "Masquerade IPv{{ fam }} {{ name }} traffic"
+{% else %}
+		# no IPv{{ fam }} masquerading, masq_src or masq_dest contains no IPv{{ fam }} address
+{% endif %}
 {% endfor %}
 {{ fw.includes('chain-post', 'srcnat_' ~ name) }}{# #}
 	}

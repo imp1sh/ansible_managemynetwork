@@ -100,16 +100,23 @@
     that:
       - ipset.key is match(_nftables_re_ident)
       - (ipset.value.keys() | difference(_nftables_ipset_keys) | length) == 0
-      - ipset.value.family | default('') in ['ipv4', 'ipv6']
+      - _family in ['any', 'ipv4', 'ipv6']
+      # without a family the entries decide, "!name" would match everything or nothing otherwise
+      - _family != 'any' or _entries | length > 0
+      - _family != 'ipv4' or _entries | select('search', ':') | length == 0
+      - _family != 'ipv6' or _entries | reject('search', ':') | length == 0
       - ([ipset.value.entries | default([])] | flatten | reject('match', _nftables_re_addr) | length) == 0
       - ([ipset.value.entries | default([])] | flatten | select('match', '!') | length) == 0
       - ipset.value.comment | default('ok') is match(_nftables_re_name)
-    fail_msg: "ipset '{{ ipset.key }}' is invalid. family has to be ipv4 or ipv6, entries a list of addresses."
+    fail_msg: "ipset '{{ ipset.key }}' is invalid. entries is a list of addresses that match family, without a family at least one."
     quiet: true
   loop: "{{ _nftables_ipsets | dict2items }}"
   loop_control:
     loop_var: ipset
     label: "{{ ipset.key }}"
+  vars:
+    _family: "{{ ipset.value.family | default('any') }}"
+    _entries: "{{ [ipset.value.entries | default([])] | flatten }}"
 
 - name: "MMN nftables - Validate rules"
   ansible.builtin.assert:
@@ -134,12 +141,12 @@
       # addresses that can never match because of family
       - _family != 'ipv4' or (_src + _dst) | select('search', ':') | length == 0
       - _family != 'ipv6' or (_src + _dst) | reject('search', ':') | length == 0
-      - >-
-        _src | length == 0 or _dst | length == 0
-        or (_src | select('search', ':') | length > 0 and _dst | select('search', ':') | length > 0)
-        or (_src | reject('search', ':') | length > 0 and _dst | reject('search', ':') | length > 0)
       - rule.value.ipset is not defined or rule.value.ipset is match('^!?[A-Za-z][A-Za-z0-9_]*( (src|dest))?$')
       - rule.value.ipset is not defined or (rule.value.ipset | regex_replace('^!|\s.*$', '')) in _nftables_ipsets
+      # no family that is present in all address lists: the rule would silently disappear
+      - >-
+        (_family != 'ipv6' and _lists | map('reject', 'search', ':') | map('list') | select | length == _lists | length)
+        or (_family != 'ipv4' and _lists | map('select', 'search', ':') | map('list') | select | length == _lists | length)
       - rule.value.limit is not defined or rule.value.limit is match(_nftables_re_limit)
     fail_msg: >-
       Rule '{{ rule.key }}' is invalid, see the failed condition.
@@ -155,6 +162,10 @@
     _proto: "{{ [rule.value.proto | default(['tcp', 'udp'])] | flatten | map('split') | flatten }}"
     _src: "{{ [rule.value.src_ip | default([])] | flatten }}"
     _dst: "{{ [rule.value.dest_ip | default([])] | flatten }}"
+    _set: "{{ _nftables_ipsets[rule.value.ipset | default('') | regex_replace('^!|\\s.*$', '')] | default({}) }}"
+    # an ipset with a family may be empty
+    _setentries: "{{ [_set.entries | default([])] | flatten or {'ipv4': ['0.0.0.0'], 'ipv6': ['::']}[_set.family | default('')] | default([]) }}"
+    _lists: "{{ [_src, _dst, _setentries] | select | list }}"
     _sport: "{{ [rule.value.src_port | default([])] | flatten | map('string') | map('split') | flatten }}"
     _dport: "{{ [rule.value.dest_port | default([])] | flatten | map('string') | map('split') | flatten }}"
 
@@ -168,8 +179,26 @@
       - redirect.value.dest | default(redirect.value.src | default('')) in _nftables_zones
       - (_proto | difference(_nftables_port_protocols) | length) == 0
       - _addrs | reject('match', _nftables_re_addr) | length == 0
-      # one redirect, one address family
-      - _addrs | select('search', ':') | length in [0, _addrs | length]
+      - _family in ['any', 'ipv4', 'ipv6']
+      - _family != 'ipv4' or _addrs | select('search', ':') | length == 0
+      - _family != 'ipv6' or _addrs | reject('search', ':') | length == 0
+      # an empty list is most likely a broken variable, not "everything"
+      - redirect.value.src_ip is not defined or _src | length > 0
+      - redirect.value.src_dip is not defined or _srcdip | length > 0
+      - redirect.value.dest_ip is not defined or _dst | length > 0
+      # at least one family has to be present in all address lists
+      - >-
+        _lists | map('reject', 'search', ':') | map('list') | select | length == _lists | length
+        or _lists | map('select', 'search', ':') | map('list') | select | length == _lists | length
+      - >-
+        redirect.value.reflection_subnets is not defined
+        or _alllists | map('reject', 'search', ':') | map('list') | select | length == _alllists | length
+        or _alllists | map('select', 'search', ':') | map('list') | select | length == _alllists | length
+      # one address to translate to per family
+      - _srcdip | select('search', ':') | length <= 1
+      - _srcdip | reject('search', ':') | length <= 1
+      - _target != 'DNAT' or _dst | select('search', ':') | length <= 1
+      - _target != 'DNAT' or _dst | reject('search', ':') | length <= 1
       # DNAT
       - _target != 'DNAT' or redirect.value.src is defined
       - _target != 'DNAT' or redirect.value.src_dport is defined
@@ -183,13 +212,12 @@
         _target != 'SNAT' or (redirect.value.dest is defined and redirect.value.src_dip is defined
         and redirect.value.src_ip is defined)
       - _target != 'SNAT' or redirect.value.src_dport is not defined
-      - redirect.value.src_dip | default('') is string
-      - redirect.value.dest_ip | default('') is string or _target == 'SNAT'
       - redirect.value.src_dport | default('1') | string is match('^[0-9]+([-:][0-9]+)?( [0-9]+([-:][0-9]+)?)*$')
       - redirect.value.dest_port | default('1') | string is match('^[0-9]+([-:][0-9]+)?$')
     fail_msg: >-
       Redirect '{{ redirect.key }}' is invalid, see the failed condition. DNAT needs src, src_dport and dest + dest_ip
-      (or only dest_port for a local redirect), SNAT needs dest, src_ip and src_dip.
+      (or only dest_port for a local redirect), SNAT needs dest, src_ip and src_dip. src_dip and the dest_ip of DNAT take
+      one address per family.
       Unknown attributes: {{ redirect.value.keys() | difference(_nftables_redirect_keys) | join(', ') | default('none', true) }}.
     quiet: true
   loop: "{{ _nftables_redirects | dict2items }}"
@@ -199,6 +227,12 @@
   vars:
     _target: "{{ redirect.value.target | default('DNAT') }}"
     _proto: "{{ [redirect.value.proto | default(['tcp', 'udp'])] | flatten | map('split') | flatten }}"
+    _family: "{{ redirect.value.family | default('any') }}"
+    _src: "{{ [redirect.value.src_ip | default([])] | flatten }}"
+    _srcdip: "{{ [redirect.value.src_dip | default([])] | flatten }}"
+    _dst: "{{ [redirect.value.dest_ip | default([])] | flatten }}"
+    _lists: "{{ [_src, _srcdip, _dst] | select | list }}"
+    _alllists: "{{ _lists + [[redirect.value.reflection_subnets | default([])] | flatten] }}"
     _addrs: >-
       {{ [redirect.value.src_ip | default([]), redirect.value.src_dip | default([]), redirect.value.dest_ip | default([]),
       redirect.value.reflection_subnets | default([])] | flatten }}

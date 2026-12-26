@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 if [ "${1:-}" != "inside" ]; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-    for s in router server policy_drop containers ownzones logging_on logging_off; do
+    for s in router server policy_drop containers ownzones restrictions subnets logging_on logging_off; do
         ansible-playbook -i inventory.yml render.yml -e "scenario=scenarios/$s.yml" -e "output=$tmp/$s.nft" >"$tmp/log" 2>&1 || { cat "$tmp/log"; exit 1; }
     done
     unshare -rnm bash ./packets.sh inside "$tmp"
@@ -16,7 +16,7 @@ tmp=$2; failed=0
 mount -t tmpfs none /run; mkdir /run/netns
 for n in wan fw lan dmz; do ip netns add $n; ip -n $n link set lo up; done
 link() { # namespace fwdev v4net v6net host
-    ip link add "x$2" netns "$1" type veth peer name "$2" netns fw
+    ip link add "x$2" address "02:00:00:00:00:$(printf %02d "$5")" netns "$1" type veth peer name "$2" netns fw
     ip -n "$1" addr add "$3.$5/24" dev "x$2"; ip -n fw addr add "$3.1/24" dev "$2"
     ip -n "$1" addr add "$4::$5/64" dev "x$2" nodad; ip -n fw addr add "$4::1/64" dev "$2" nodad
     ip -n "$1" link set "x$2" up; ip -n fw link set "$2" up
@@ -127,6 +127,33 @@ t open   wan 203.0.113.1 443 "own zones only: rule of a zone"
 t closed wan 203.0.113.1 9999 "own zones only: input policy"
 t open   lan 203.0.113.2 9999 "own zones only: forwarding"
 t closed dmz 203.0.113.2 9999 "own zones only: no forwarding without an entry"
+
+load restrictions
+t open   wan 203.0.113.1 5432 "negated src_ip: other addresses"
+t closed wan 203.0.113.1 5432 "negated src_ip: the excluded address" 203.0.113.66
+t open   wan 203.0.113.1 6005 "negated ipset: other addresses"
+t closed wan 203.0.113.1 6005 "negated ipset: the excluded address" 203.0.113.66
+t open   lan 172.16.33.1 8443 "negated dest_port: other ports" 172.16.33.16
+t closed lan 172.16.33.1 9999 "negated dest_port: the excluded port" 172.16.33.16
+t open   lan 172.16.33.1 6011 "src_mac: the right one" 172.16.33.99
+t closed dmz 10.5.0.1 6011 "src_mac: another one"
+t open   wan 203.0.113.1 80 "limit: first connection"
+t closed wan 203.0.113.1 80 "limit: second connection"
+t open   fw 203.0.113.2 443 "output REJECT with an accept rule"
+t closed fw 203.0.113.2 9999 "output REJECT"
+t open   fw 172.16.33.99 9999 "output ACCEPT"
+t closed lan 10.5.0.5 9999 "forward REJECT between devices of a zone"
+t closed lan 2001:db8:c::5 9999 "forward REJECT between devices of a zone (v6)"
+t "open 203.0.113.1" lan 203.0.113.2 9999 "masq_src: the right address" 172.16.33.99
+t "open 172.16.33.16" lan 203.0.113.2 9999 "masq_src: another address" 172.16.33.16
+t closed lan 2001:db8:a::2 9999 "family ipv4 forwarding does not accept v6"
+
+load subnets
+t open   wan 203.0.113.1 443 "zones by subnets: rule of the first zone" 203.0.113.2
+t closed wan 203.0.113.1 5432 "zones by subnets: rule of the other zone" 203.0.113.2
+t open   wan 203.0.113.1 5432 "zones by subnets: rule of the second zone" 203.0.113.66
+t closed wan 203.0.113.1 443 "zones by subnets: rule of the first zone does not apply" 203.0.113.66
+t open   wan 2001:db8:a::1 443 "zones by subnets: IPv6"
 
 # Log messages of a network namespace are not visible, so count them instead.
 logged() { # scenario expected prefixes, sorted

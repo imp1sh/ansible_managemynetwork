@@ -44,6 +44,7 @@ _nftables_rule_keys:
 _nftables_forwarding_keys: ["name", "src", "dest", "family", "enabled"]
 _nftables_redirect_keys:
   - "enabled"
+  - "family"
   - "target"
   - "src"
   - "dest"

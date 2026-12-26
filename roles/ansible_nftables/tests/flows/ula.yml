@@ -1,0 +1,69 @@
+---
+# WireGuard roadwarriors only have an ULA address, but need the IPv6 internet.
+# WAN masquerades IPv6 for ULA only, hosts with a public address are routed.
+network:
+  eth0:
+    fw: ["203.0.113.1/24", "2001:db8:a::1/64"]
+    hosts:
+      internet: ["203.0.113.2", "2001:db8:a::2"]
+  eth1:
+    fw: ["192.168.1.1/24", "2001:db8:1::1/64"]
+    hosts:
+      pc: ["192.168.1.50", "2001:db8:1::50"]
+  wg0:
+    fw: ["10.8.0.1/24", "fd12:3456:789a:8::1/64"]
+    hosts:
+      roadwarrior: ["10.8.0.2", "fd12:3456:789a:8::2"]
+
+firewall:
+  nftables_management_src: ["192.168.1.50", "2001:db8:1::50"]
+  nftables_zoneshost:
+    WAN:
+      devices: ["eth0"]
+      masq6: true
+      masq_src: ["0.0.0.0/0", "fc00::/7"]
+    LAN:
+      devices: ["eth1"]
+    VPN:
+      devices: ["wg*"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+  nftables_forwardingshost:
+    - src: "VPN"
+      dest: "WAN"
+    - src: "VPN"
+      dest: "LAN"
+
+flows:
+  - name: "Roadwarriors reach the internet with the address of the firewall"
+    from: roadwarrior
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: fw@eth0
+  - name: "Roadwarriors reach the internet with the address of the firewall"
+    from: roadwarrior
+    to: internet
+    proto: icmp
+    expect: accept
+  - name: "Hosts with a public IPv6 address keep it"
+    from: pc
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: {ipv4: fw@eth0}
+  - name: "No NAT between VPN and LAN"
+    from: roadwarrior
+    to: pc
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+  - name: "Roadwarriors are not reachable from the internet"
+    from: internet
+    to: roadwarrior
+    proto: [tcp, udp]
+    port: 443
+    expect: reject

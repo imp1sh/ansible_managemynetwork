@@ -1,0 +1,26 @@
+---
+# Two zones on one device, told apart by their addresses
+nftables_zoneshost:
+  OFFICE:
+    devices: "eth0"
+    subnets: ["203.0.113.2", "2001:db8:a::/64"]
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+  BACKUP:
+    devices: "eth0"
+    subnets: "203.0.113.66"
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+nftables_ruleshost:
+  "HTTPS from OFFICE":
+    src: "OFFICE"
+    proto: "tcp"
+    dest_port: 443
+    target: "ACCEPT"
+  "Database from BACKUP":
+    src: "BACKUP"
+    proto: "tcp"
+    dest_port: 5432
+    target: "ACCEPT"

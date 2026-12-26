@@ -20,6 +20,20 @@
 {% if neg %}{{ l3 }} {{ direction }} != {{ nftset(neg) }} {% endif -%}
 {%- endmacro %}
 
+{# An address list only ever applies to the families it contains. "yes" if the family is present in all (non-empty) lists #}
+{% macro common(lists, fam) -%}
+{% set ns = namespace(ok=true) -%}
+{% for list in lists if not ((list | select('search', ':') if fam == 6 else list | reject('search', ':')) | list) %}{% set ns.ok = false %}{% endfor -%}
+{{ 'yes' if ns.ok or not fam }}
+{%- endmacro %}
+
+{# families of an ipset: "4", "6" or "4 6" #}
+{% macro setfamilies(name) -%}
+{% set family = _nftables_ipsets[name].family | default('any') -%}
+{% set entries = [_nftables_ipsets[name].entries | default([])] | flatten | list -%}
+{{ '4 ' if family == 'ipv4' or (family == 'any' and entries | reject('search', ':') | list) }}{{ '6' if family == 'ipv6' or (family == 'any' and entries | select('search', ':') | list) }}
+{%- endmacro %}
+
 {# "tcp dport 22 " / "meta l4proto { tcp, udp } th dport 53 " #}
 {% macro l4(protos, sports, dports) -%}
 {% if protos and not (sports or dports) -%}
@@ -95,7 +109,7 @@ limit rate {{ (rate | string).split('/')[0] }}/{{ unit }} {% if burst %}burst {{
 {% set ns.fams = ns.fams | intersect(present) %}
 {% endfor %}
 {% if setname %}
-{% set ns.fams = ns.fams | intersect([6 if _nftables_ipsets[setname].family == 'ipv6' else 4]) %}
+{% set ns.fams = ns.fams | intersect(setfamilies(setname) | trim | split | map('int') | list) %}
 {% endif %}
 {% if family %}
 {% set ns.fams = ns.fams | intersect([family]) %}
@@ -109,7 +123,7 @@ limit rate {{ (rate | string).split('/')[0] }}/{{ unit }} {% if burst %}burst {{
 {% if fam and not (src or dst) and not setname %}meta nfproto ipv{{ fam }} {% endif -%}
 {{ addr('saddr', src, fam) if src }}{{ addr('daddr', dst, fam) if dst -}}
 {% if macs %}ether saddr {{ nftset(macs) }} {% endif -%}
-{% if setname %}{{ 'ip6' if fam == 6 else 'ip' }} {{ 'daddr' if r.ipset is search(' dest$') else 'saddr' }} {{ '!= ' if r.ipset is match('!') }}@{{ setname }} {% endif -%}
+{% if setname %}{{ 'ip6' if fam == 6 else 'ip' }} {{ 'daddr' if r.ipset is search(' dest$') else 'saddr' }} {{ '!= ' if r.ipset is match('!') }}@{{ setname }}_v{{ fam }} {% endif -%}
 {% if r.icmp_type is defined -%}
 {% set types = [r.icmp_type] | flatten | map('string') | list -%}
 {% set mapped = [] -%}

@@ -16,7 +16,8 @@ OpenWrt already has fw4, use `ansible_openwrtfirewall` there. For the same reaso
 
 - [Quick start](#quick-start)
 - [Host, group and default variables](#host-group-and-default-variables)
-- [Zones](#zones): [predefined zones](#predefined-zones), [own zones](#own-zones), [attributes](#zone-attributes), [input, forward and output](#input-forward-and-output), examples
+- [IPv4 and IPv6](#ipv4-and-ipv6)
+- [Zones](#zones): [predefined zones](#predefined-zones), [own zones](#own-zones), [attributes](#zone-attributes), [input, forward and output](#input-forward-and-output), examples, [masquerading IPv6](#examples-ipv6-masquerading-for-ula-only), [with exceptions](#examples-masquerading-with-exceptions)
 - [Forwardings](#forwardings)
 - [Rules](#rules): [attributes](#rule-attributes), [predefined rules](#predefined-rules), examples, [order](#order-matters)
 - [ICMPv6 and RFC 4890](#icmpv6-and-rfc-4890)
@@ -91,6 +92,19 @@ nftables_rulesgroup:
 ```
 
 Rules are evaluated in the order default, group, host. Within the same chain the first match wins.
+
+## IPv4 and IPv6
+
+Everything applies to both families unless you restrict it. One rule, redirect or ipset is enough, addresses of both families can be mixed in every list. The same two principles apply everywhere:
+
+- **An address list only applies to the families it contains.** A rule with nothing but IPv4 addresses in `src_ip` never matches IPv6. If there are several lists, e.g. `src_ip` and `dest_ip`, the family has to be present in all of them.
+- **`family`** restricts rules, forwardings, redirects and ipsets explicitly: `ipv4`, `ipv6` or `any` (default).
+
+This includes negated entries: `"!192.168.1.25"` is every other IPv4 address, but no IPv6 address. To add all of IPv6 write `["!192.168.1.25", "::/0"]`, to add all of IPv4 use `0.0.0.0/0`.
+
+If no family is left the play stops, because the rule would never match.
+
+The only difference: `WAN` masquerades IPv4 by default, IPv6 needs `masq6: true`.
 
 ## Zones
 
@@ -170,7 +184,7 @@ nftables_zoneshost:
 | `subnets` | list | any address | Restricts the zone to subnets, or defines it without any device |
 | `masq` | boolean | `false` | Masquerading for IPv4 |
 | `masq6` | boolean | `false` | Masquerading for IPv6 |
-| `masq_src`, `masq_dest` | list | any address | Limit masquerading to source / destination addresses, `!` negates |
+| `masq_src`, `masq_dest` | list | any address | Limit masquerading to source / destination addresses, `!` negates. A family that is missing in the list is [not masqueraded](#ipv4-and-ipv6) |
 | `mtu_fix` | boolean | `false` | MSS clamping, for uplinks with a small MTU like PPPoE |
 | `log` | boolean | `nftables_default_log` | Log rejected and dropped packets, see [Logging](#logging) |
 | `counter` | boolean | `false` | Count packets |
@@ -323,6 +337,54 @@ nftables_zoneshost:
     disabled: true
 ```
 
+### Examples: IPv6 masquerading for ULA only
+
+WireGuard roadwarriors often have nothing but an [ULA](https://www.rfc-editor.org/rfc/rfc4193) address and need the IPv6 internet nevertheless. Masquerade the whole ULA space, hosts with a public address are still routed without NAT:
+
+```yaml
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+    masq6: true
+    # 0.0.0.0/0 keeps IPv4 masquerading, a missing family would not be masqueraded at all
+    masq_src: ["0.0.0.0/0", "fc00::/7"]
+  VPN:
+    devices: ["wg*"]
+    input: "REJECT"
+    forward: "REJECT"
+    output: "ACCEPT"
+nftables_forwardingshost:
+  - src: "VPN"
+    dest: "WAN"
+```
+
+With `masq6: true` and without `masq_src` all IPv6 traffic to `WAN` is masqueraded.
+
+### Examples: masquerading with exceptions
+
+`!` excludes addresses. `masq_src` looks at the sender, `masq_dest` at the destination. If both are set, both have to match:
+
+```yaml
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+    masq6: true
+    # all of IPv4 and ULA, except one ULA network that is routed without NAT
+    masq_src: ["0.0.0.0/0", "fc00::/7", "!fd12:3456:789a:99::/64"]
+    # never towards the other site, neither IPv4 nor IPv6
+    masq_dest: ["!198.51.100.0/24", "!2001:db8:50::/48"]
+```
+
+| `masq_src` or `masq_dest` with `masq` and `masq6` | IPv4 | IPv6 |
+| --- | --- | --- |
+| not set | everything | everything |
+| `["0.0.0.0/0", "fc00::/7"]` | everything | ULA only |
+| `["0.0.0.0/0", "!2001:db8:50::/48"]` | everything | everything except this network |
+| `["!198.51.100.0/24", "!2001:db8:50::/48"]` | everything except this network | everything except this network |
+| `["!2001:db8:50::/48"]` | **nothing** | everything except this network |
+
+The last line is a common mistake: the list contains no IPv4 address, so [IPv4 is not masqueraded](#ipv4-and-ipv6). Add `0.0.0.0/0`.
+
 ### Traffic without a zone
 
 Devices that are in no zone are handled by the global policies:
@@ -394,7 +456,7 @@ Lists can not be merged, so to get rid of the predefined one set `nftables_forwa
 | `log`, `counter`, `enabled` | Boolean |
 | `extra` | Raw nftables match, e.g. `ip dscp 0x10` |
 
-A rule with addresses only ever applies to the address families that are present in **all** of its address lists.
+A rule with addresses only ever applies to the address families that are present in **all** of its address lists, including the ipset. See [IPv4 and IPv6](#ipv4-and-ipv6).
 
 ### Predefined rules
 
@@ -525,8 +587,7 @@ nftables_ruleshost:
 ```yaml
 nftables_ipsetshost:
   blocklist:
-    family: "ipv4"
-    entries: ["198.51.100.0/24", "203.0.113.66"]
+    entries: ["198.51.100.0/24", "203.0.113.66", "2001:db8:bad::/48"]
 nftables_ruleshost:
   "Drop blocklist":
     src: "WAN"
@@ -647,16 +708,17 @@ DNAT sends incoming connections to another host or port. SNAT gives outgoing con
 | `target` | `DNAT` | `SNAT`, mandatory |
 | `src` | Zone the connection comes from, mandatory | - |
 | `src_ip` | Limit to source addresses | Internal addresses, mandatory |
-| `src_dip` | Limit to one public address of this host | New source address, mandatory |
+| `src_dip` | Limit to one public address of this host per family | New source address, one per family, mandatory |
 | `src_dport` | Public port, range or several ports separated by a space, mandatory | - |
 | `dest` | Zone of the target, mandatory with `dest_ip` | Zone the connection leaves to, mandatory |
-| `dest_ip` | Target address. Without it the connection goes to this host | Limit to destination addresses |
+| `dest_ip` | Target address, one per family. Without it the connection goes to this host | Limit to destination addresses |
 | `dest_port` | Target port, default is the public port. Mandatory without `dest_ip` | Limit to a destination port |
 | `proto` | Default `[tcp, udp]` | Default is any |
 | `reflection_subnets` | Networks that may use the public address from inside | - |
+| `family` | `ipv4`, `ipv6` or `any` (default) | the same |
 | `counter`, `enabled` | Boolean | Boolean |
 
-All addresses of a redirect have to be of the same family, use two redirects for IPv4 and IPv6.
+For IPv4 and IPv6 write one address of each family into `dest_ip` and `src_dip`. A redirect with an address of one family only does not exist for the other one, see [IPv4 and IPv6](#ipv4-and-ipv6).
 
 ```yaml
 nftables_redirectshost:
@@ -664,7 +726,7 @@ nftables_redirectshost:
     src: "WAN"
     src_dport: 8080
     dest: "LAN"
-    dest_ip: "192.168.1.10"
+    dest_ip: ["192.168.1.10", "2001:db8:1::10"]
     dest_port: 80                             # optional
     proto: "tcp"
   "SSH on another port":                      # no dest_ip: redirect to this host
@@ -675,8 +737,8 @@ nftables_redirectshost:
   "Mailserver has its own address":
     target: "SNAT"
     dest: "WAN"
-    src_ip: "192.168.1.25"
-    src_dip: "203.0.113.25"
+    src_ip: ["192.168.1.25", "2001:db8:1::25"]
+    src_dip: ["203.0.113.25", "2001:db8:a::25"]
 ```
 
 ```yaml
@@ -699,12 +761,12 @@ nftables_redirectshost:
   # clients in LAN can use the public address as well
   "Cloud":
     src: "WAN"
-    src_dip: "198.51.100.10"
+    src_dip: ["198.51.100.10", "2001:db8:a::10"]
     src_dport: 443
     dest: "LAN"
-    dest_ip: "192.168.1.10"
+    dest_ip: ["192.168.1.10", "2001:db8:1::10"]
     proto: "tcp"
-    reflection_subnets: ["192.168.1.0/24"]
+    reflection_subnets: ["192.168.1.0/24", "2001:db8:1::/64"]
 ```
 
 Only the DNAT target is opened, nothing else in the zone. Without `src_dip` a redirect applies to all addresses of this host.
@@ -717,25 +779,26 @@ Named lists of addresses that can be used by several rules.
 
 | Attribute | Description |
 | --- | --- |
-| `family` | `ipv4` or `ipv6`, mandatory. For both define two ipsets |
-| `entries` | Addresses, networks or ranges |
+| `family` | `ipv4`, `ipv6` or `any` (default) |
+| `entries` | Addresses, networks or ranges, both families can be mixed. May only be empty if `family` is `ipv4` or `ipv6` |
 | `comment` | Text |
 
 ```yaml
 nftables_ipsetsgroup:
   all:
-    trusted6:
-      family: "ipv6"
-      entries: ["2001:db8:1::/48", "2001:db8:2::/48"]
+    trusted:
+      entries: ["2001:db8:1::/48", "2001:db8:2::/48", "192.0.2.0/24"]
       comment: "Our sites"
 nftables_ruleshost:
   "Node exporter from our sites":
     src: "*"
-    ipset: "trusted6"
+    ipset: "trusted"
     proto: "tcp"
     dest_port: 9100
     target: "ACCEPT"
 ```
+
+nftables has no sets with mixed families, so there is one set per family: `trusted_v4` and `trusted_v6`. Use these names in [raw nftables code](#raw-nftables-code).
 
 Every change of the ruleset replaces the ipsets with the entries from Ansible. Entries that were added on the host with `nft` are lost.
 
@@ -941,6 +1004,10 @@ Rule attributes: `dport` -> `dest_port`, `sport` -> `src_port`, `saddr` -> `src_
 
 ## Tests
 
+Details and how to write your own scenario: [tests/README.md](tests/README.md).
+
+- `tests/container.sh` runs the next three in rootless podman containers and needs nothing but podman. It covers the nft versions of Debian trixie, bookworm and Ubuntu 24.04, or only the ones you name: `tests/container.sh trixie`.
+- `tests/flows.py` compares a declarative list of flows with what the firewall really does, including DNAT, SNAT and masquerading, always for IPv4 and IPv6.
 - `tests/readme.sh` renders every example of this README and checks it with nft. It also fails if a variable, attribute, predefined zone or predefined rule is not documented.
 - `tests/packets.sh` sends real packets through rendered rulesets in network namespaces, no root needed.
 - `tests/lifecycle.sh debian ubuntu fedora rocky alpine arch suse` runs the role in podman containers: idempotency, rollback after a real SSH lockout, reboot and migration.

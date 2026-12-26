@@ -1,0 +1,284 @@
+---
+# An address list only applies to the families it contains. Everything here is
+# restricted to one family on purpose, the other one has to stay closed or
+# untouched.
+network:
+  eth0:
+    fw: ["203.0.113.1/24", "2001:db8:a::1/64"]
+    hosts:
+      internet: ["203.0.113.2", "2001:db8:a::2"]
+      friend: ["203.0.113.50", "2001:db8:a::50"]
+  eth1:
+    fw: ["198.51.100.1/24", "2001:db8:b::1/64"]
+    hosts:
+      carrier: ["198.51.100.2", "2001:db8:b::2"]
+  eth2:
+    fw: ["192.0.2.1/24", "2001:db8:c::1/64"]
+    hosts:
+      peer: ["192.0.2.2", "2001:db8:c::2"]
+  eth3:
+    fw: ["192.168.1.1/24", "2001:db8:1::1/64"]
+    hosts:
+      pc: ["192.168.1.50", "2001:db8:1::50"]
+      nas: ["192.168.1.10", "2001:db8:1::10"]
+
+firewall:
+  nftables_management_src: ["192.168.1.50"]
+  nftables_zoneshost:
+    WAN:
+      devices: ["eth0"]
+      masq6: true
+      masq_src: ["192.168.1.0/24"]
+    CARRIER:
+      devices: ["eth1"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+      masq: true
+      masq6: true
+      masq_dest: ["2001:db8:b::/64"]
+    # all of IPv4, but only one IPv6 address
+    PEER:
+      devices: ["eth2"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+      masq: true
+      masq6: true
+      masq_src: ["0.0.0.0/0", "2001:db8:1::50"]
+    LAN:
+      devices: ["eth3"]
+      input: "REJECT"
+  nftables_forwardingshost:
+    - src: "LAN"
+      dest: "CARRIER"
+    - src: "LAN"
+      dest: "PEER"
+  nftables_ipsetshost:
+    friends:
+      entries: ["203.0.113.50"]
+    friends6:
+      family: "ipv6"
+      entries: ["2001:db8:a::50"]
+    empty:
+      family: "ipv4"
+  nftables_ruleshost:
+    "IPv4 source":
+      src: "WAN"
+      src_ip: "203.0.113.0/24"
+      dest_port: 1001
+      target: "ACCEPT"
+    "IPv6 source":
+      src: "WAN"
+      src_ip: "2001:db8:a::/64"
+      dest_port: 1002
+      target: "ACCEPT"
+    "IPv4 ipset":
+      src: "WAN"
+      ipset: "friends"
+      dest_port: 1003
+      target: "ACCEPT"
+    # everybody else, but only in the family of the entries
+    "Negated IPv4 ipset":
+      src: "WAN"
+      ipset: "!friends"
+      dest_port: 1004
+      target: "ACCEPT"
+    "IPv6 ipset":
+      src: "WAN"
+      ipset: "friends6"
+      dest_port: 1005
+      target: "ACCEPT"
+    "Empty ipset":
+      src: "WAN"
+      ipset: "empty"
+      dest_port: 1006
+      target: "ACCEPT"
+    # the only common family counts
+    "Mixed source, IPv6 destination":
+      src: "WAN"
+      src_ip: ["203.0.113.2", "2001:db8:a::2"]
+      dest: "LAN"
+      dest_ip: "2001:db8:1::10"
+      dest_port: 1007
+      target: "ACCEPT"
+    "Negated IPv4 source and all of IPv6":
+      src: "WAN"
+      src_ip: ["!203.0.113.50", "::/0"]
+      dest_port: 1008
+      target: "ACCEPT"
+  nftables_redirectshost:
+    "IPv4 target":
+      src: "WAN"
+      src_dport: 2001
+      dest: "LAN"
+      dest_ip: "192.168.1.10"
+      dest_port: 80
+    "IPv6 target":
+      src: "WAN"
+      src_dport: 2002
+      dest: "LAN"
+      dest_ip: "2001:db8:1::10"
+      dest_port: 80
+    "Mixed target, IPv4 source":
+      src: "WAN"
+      src_ip: "203.0.113.0/24"
+      src_dport: 2003
+      dest: "LAN"
+      dest_ip: ["192.168.1.10", "2001:db8:1::10"]
+      dest_port: 80
+    "Local port for IPv6":
+      family: "ipv6"
+      src: "WAN"
+      src_dport: 2004
+      dest_port: 2022
+    "Local port for one mixed source":
+      src: "WAN"
+      src_ip: ["203.0.113.50", "2001:db8:a::50"]
+      src_dport: 2005
+      dest_port: 2022
+    "Reflection for IPv4 only":
+      src: "WAN"
+      src_dip: ["203.0.113.1", "2001:db8:a::1"]
+      src_dport: 2006
+      dest: "LAN"
+      dest_ip: ["192.168.1.10", "2001:db8:1::10"]
+      dest_port: 80
+      reflection_subnets: "192.168.1.0/24"
+    "SNAT for IPv6 only":
+      target: "SNAT"
+      dest: "PEER"
+      src_ip: "2001:db8:1::10"
+      src_dip: "2001:db8:c::1"
+
+flows:
+  - name: "Rules"
+    from: internet
+    to: fw
+    proto: [tcp, udp]
+    port: 1001
+    expect: {ipv4: accept, ipv6: reject}
+  - name: "Rules"
+    from: internet
+    to: fw
+    proto: [tcp, udp]
+    port: 1002
+    expect: {ipv4: reject, ipv6: accept}
+  - name: "Rules"
+    from: internet
+    to: nas
+    port: 1007
+    expect: {ipv4: reject, ipv6: accept}
+  - name: "Rules, negated IPv4 address and all of IPv6"
+    from: internet
+    to: fw
+    port: 1008
+    expect: accept
+  - name: "Rules, negated IPv4 address and all of IPv6"
+    from: friend
+    to: fw
+    port: 1008
+    expect: {ipv4: reject, ipv6: accept}
+  - name: "Management access"
+    from: pc
+    to: fw
+    port: 22
+    expect: {ipv4: accept, ipv6: reject}
+
+  - name: "ipsets"
+    from: friend
+    to: fw
+    port: 1003
+    expect: {ipv4: accept, ipv6: reject}
+  - name: "ipsets"
+    from: friend
+    to: fw
+    port: 1005
+    expect: {ipv4: reject, ipv6: accept}
+  - name: "ipsets"
+    from: internet
+    to: fw
+    port: [1003, 1005, 1006]
+    expect: reject
+  - name: "Negated ipset"
+    from: internet
+    to: fw
+    port: 1004
+    expect: {ipv4: accept, ipv6: reject}
+  - name: "Negated ipset"
+    from: friend
+    to: fw
+    port: 1004
+    expect: reject
+
+  - name: "DNAT"
+    from: internet
+    to: fw
+    proto: [tcp, udp]
+    port: [2001, 2003]
+    expect: {ipv4: accept, ipv6: reject}
+    arrives_at: {ipv4: "nas:80"}
+  - name: "DNAT"
+    from: internet
+    to: fw
+    proto: [tcp, udp]
+    port: 2002
+    expect: {ipv4: reject, ipv6: accept}
+    arrives_at: {ipv6: "nas:80"}
+  - name: "DNAT to a port of this host"
+    from: internet
+    to: fw
+    port: 2004
+    expect: {ipv4: reject, ipv6: accept}
+    arrives_at: {ipv6: "fw:2022"}
+  - name: "DNAT to a port of this host"
+    from: friend
+    to: fw
+    port: 2005
+    expect: accept
+    arrives_at: "fw:2022"
+  - name: "DNAT to a port of this host"
+    from: internet
+    to: fw
+    port: [2005, 2022]
+    expect: reject
+  - name: "DNAT with both families, reflection for IPv4 only"
+    from: internet
+    to: fw
+    port: 2006
+    expect: accept
+    arrives_at: "nas:80"
+  - name: "DNAT with both families, reflection for IPv4 only"
+    from: pc
+    to: fw@eth0
+    port: 2006
+    expect: {ipv4: accept, ipv6: reject}
+    arrives_at: {ipv4: "nas:80"}
+    seen_as: {ipv4: fw@eth3}
+
+  - name: "Masquerading, masq_src contains IPv4 only"
+    from: [pc, nas]
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: {ipv4: fw@eth0}
+  - name: "Masquerading, masq_dest contains IPv6 only"
+    from: [pc, nas]
+    to: carrier
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: {ipv6: fw@eth1}
+  - name: "Masquerading, all of IPv4 and one IPv6 address"
+    from: pc
+    to: peer
+    port: 443
+    expect: accept
+    seen_as: fw@eth2
+  - name: "SNAT for IPv6 only, IPv4 is masqueraded"
+    from: nas
+    to: peer
+    port: 443
+    expect: accept
+    seen_as: fw@eth2

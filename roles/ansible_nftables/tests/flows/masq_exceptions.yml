@@ -1,0 +1,103 @@
+---
+# Every case of "Examples: masquerading with exceptions" in the README. One
+# uplink per case, all of them with masq and masq6.
+network:
+  eth0:
+    fw: ["203.0.113.1/24", "2001:db8:a::1/64"]
+    hosts:
+      internet: ["203.0.113.2", "2001:db8:a::2"]
+      site: ["203.0.113.50", "2001:db8:a::50"]
+  eth1:
+    fw: ["198.51.100.1/24", "2001:db8:b::1/64"]
+    hosts:
+      half: ["198.51.100.2", "2001:db8:b::2"]
+      half_excluded: ["198.51.100.50", "2001:db8:b::50"]
+  eth2:
+    fw: ["192.0.2.1/24", "2001:db8:c::1/64"]
+    hosts:
+      mistake: ["192.0.2.2", "2001:db8:c::2"]
+  wg0:
+    fw: ["10.8.0.1/24", "fd12:3456:789a:8::1/64"]
+    hosts:
+      roadwarrior: ["10.8.0.2", "fd12:3456:789a:8::2"]
+  wg1:
+    fw: ["10.99.0.1/24", "fd12:3456:789a:99::1/64"]
+    hosts:
+      routed: ["10.99.0.2", "fd12:3456:789a:99::2"]
+
+firewall:
+  nftables_management_src: ["10.8.0.2", "fd12:3456:789a:8::2"]
+  nftables_zoneshost:
+    WAN:
+      devices: ["eth0"]
+      masq6: true
+      masq_src: ["0.0.0.0/0", "fc00::/7", "!fd12:3456:789a:99::/64"]
+      masq_dest: ["!203.0.113.50", "!2001:db8:a::50"]
+    HALF:
+      devices: ["eth1"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+      masq: true
+      masq6: true
+      masq_dest: ["0.0.0.0/0", "!2001:db8:b::50"]
+    MISTAKE:
+      devices: ["eth2"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+      masq: true
+      masq6: true
+      masq_dest: ["!2001:db8:c::50"]
+    VPN:
+      devices: ["wg*"]
+      input: "REJECT"
+      forward: "REJECT"
+      output: "ACCEPT"
+  nftables_forwardingshost:
+    - src: "VPN"
+      dest: "WAN"
+    - src: "VPN"
+      dest: "HALF"
+    - src: "VPN"
+      dest: "MISTAKE"
+
+flows:
+  - name: "ULA is masqueraded"
+    from: roadwarrior
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: fw@eth0
+  - name: "except one ULA network (masq_src)"
+    from: routed
+    to: internet
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+    seen_as: {ipv4: fw@eth0}
+  - name: "and never towards the other site (masq_dest)"
+    from: [roadwarrior, routed]
+    to: site
+    proto: [tcp, udp]
+    port: 443
+    expect: accept
+  - name: "Exception for IPv6 only, 0.0.0.0/0 keeps IPv4"
+    from: roadwarrior
+    to: half
+    port: 443
+    expect: accept
+    seen_as: fw@eth1
+  - name: "Exception for IPv6 only, 0.0.0.0/0 keeps IPv4"
+    from: roadwarrior
+    to: half_excluded
+    port: 443
+    expect: accept
+    seen_as: {ipv4: fw@eth1}
+  - name: "Without 0.0.0.0/0 IPv4 is not masqueraded"
+    from: roadwarrior
+    to: mistake
+    port: 443
+    expect: accept
+    seen_as: {ipv6: fw@eth2}
