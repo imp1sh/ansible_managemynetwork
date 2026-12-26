@@ -62,7 +62,7 @@ nftables_zoneshost:
     devices: ["eth1"]
 ```
 
-The role does not enable IP forwarding (`net.ipv4.ip_forward`, `net.ipv6.conf.all.forwarding`).
+The role does not enable IP forwarding (`net.ipv4.ip_forward`, `net.ipv6.conf.all.forwarding`), use [ansible_sysctl](../ansible_sysctl/README.md) for that.
 
 It does nothing unless at least one of `nftables_zoneshost`, `nftables_zonesgroup`, `nftables_ruleshost` or `nftables_rulesgroup` is defined.
 

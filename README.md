@@ -38,6 +38,7 @@ This collection will offer support for:
 | [ansible_groups](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_groups/README.md) | yes | yes | yes |
 | [ansible_grafana](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_grafana/README.md) | yes | — | — |
 | [ansible_hostname](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_hostname/README.md) | yes | — | — |
+| [ansible_kea](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_kea/README.md) | yes | — | — |
 | [ansible_motd](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_motd/README.md) | yes | — | — |
 | [ansible_netbox2yaml](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_netbox2yaml/README.md) | yes | — | — |
 | [ansible_nftables](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_nftables/README.md) | yes | — | — |
@@ -66,9 +67,11 @@ This collection will offer support for:
 | [ansible_podman](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_podman/README.md) | yes | yes | yes |
 | [ansible_prometheus](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_prometheus/README.md) | yes | — | — |
 | [ansible_qemuagent](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_qemuagent/README.md) | yes | — | — |
+| [ansible_radvd](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_radvd/README.md) | yes | — | — |
 | [ansible_restic](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_restic/README.md) | yes | yes | yes |
 | [ansible_sshkeys](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_sshkeys/README.md) | yes | yes | — |
 | [ansible_sudo](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_sudo/README.md) | yes | — | — |
+| [ansible_sysctl](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_sysctl/README.md) | yes | — | — |
 | [ansible_users](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_users/README.md) | yes | yes | yes |
 | [ansible_zabbixagent](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_zabbixagent) | yes | yes | yes |
 
