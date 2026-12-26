@@ -19,6 +19,8 @@ There are some paradigms every role in this collection shall conform with:
 Each role has a specific purpose. You can use them separately to control specific application, services or on OpenWrt: UCI sections. It is desirable though to control the system as a whole with Ansible. If you do, neither make changes manually by command line nor via the webinterface on the target host directly. Changes will otherwise be overwritten by Ansible.
 If my collection lacks a feature or you find a bug, open an [issue in the git bugtracker](https://github.com/imp1sh/ansible_managemynetwork/issues).
 
+On December 26th 2026 I moved the main repo to [my own git server git.lpv4.net](https://git.lpv4.net/public.thorion.org/ansible-managemynetwork). You can still create pull requests against github.com. I will regularly merge and make updates available on the github repo as well.
+
 ## Roles
 
 This collection will offer support for:
