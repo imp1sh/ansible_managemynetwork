@@ -1,0 +1,28 @@
+---
+# Runs once per server for the units of the distribution. Containers have
+# restart_sec and start_limit_interval_sec in podman_containers.
+- name: "MMN kea - Make sure drop-in directory exists"
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d"
+    state: directory
+    owner: "root"
+    group: "root"
+    mode: "0755"
+  when: kea_restart_on_failure | bool
+
+- name: "MMN kea - Deploy drop-in for restart on failure"
+  ansible.builtin.template:
+    src: "restart.conf.j2"
+    dest: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d/mmn-restart.conf"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  notify: "MMN kea - Restart {{ _kea_server }}"
+  when: kea_restart_on_failure | bool
+
+- name: "MMN kea - Remove drop-in for restart on failure"
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d/mmn-restart.conf"
+    state: absent
+  notify: "MMN kea - Restart {{ _kea_server }}"
+  when: not kea_restart_on_failure | bool

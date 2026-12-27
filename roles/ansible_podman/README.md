@@ -435,6 +435,8 @@ Supported plugin:
 | kubo | [imp1sh.ansible_managemynetwork.ansible_kubo](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_kubo) | Bootstraps Kubo (IPFS) nodes — initialises repo, auto-discovers peer IDs for Peering, renders `config` |
 | actrunner | [imp1sh.ansible_managemynetwork.ansible_actrunner](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_actrunner) | Bootstraps Gitea ActRunner instances — registers runners, renders config |
 | smokeping | [imp1sh.ansible_managemynetwork.ansible_smokeping](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_smokeping) | Renders the Smokeping config (`*** Section ***` grammar, `+`/`++` target tree, tables) for the smokeping container |
+| kea | [imp1sh.ansible_managemynetwork.ansible_kea](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_kea) | Renders and validates the configuration of the Kea DHCPv4, DHCPv6 and DDNS containers. Example in the README of the role |
+| radvd | [imp1sh.ansible_managemynetwork.ansible_radvd](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_radvd) | Renders and validates `radvd.conf` for the radvd container. Example in the README of the role |
 | cacert | planned | |
 
 ### borgmatic

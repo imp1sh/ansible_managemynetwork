@@ -1,0 +1,19 @@
+---
+- name: "MMN radvd - Validate container"
+  ansible.builtin.assert:
+    that:
+      - _radvd_container.image is defined
+      - _radvd_interfaces | length > 0
+    fail_msg: >-
+      Container mode needs a container "{{ radvd_containername }}" in podman_containers, see radvd_containername, and
+      interfaces in radvd_interfacesgroup or radvd_interfaceshost.
+    quiet: true
+
+- name: "MMN radvd - Make sure configuration directory exists"
+  ansible.builtin.file:
+    path: "{{ radvd_path_config }}"
+    state: directory
+    owner: "root"
+    group: "root"
+    mode: "0755"
+  register: _radvd_directory

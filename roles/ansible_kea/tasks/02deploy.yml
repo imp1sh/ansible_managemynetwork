@@ -28,7 +28,30 @@
   environment:
     KEA_LOCKFILE_DIR: "none"
   changed_when: false
-  when: not ansible_check_mode
+  when:
+    - not ansible_check_mode
+    - not kea_containermode | bool
+
+# With the image of the container, so the version is the right one
+- name: "MMN kea - Validate candidate configuration with the image of the container"
+  ansible.builtin.command:
+    argv:
+      - "podman"
+      - "run"
+      - "--rm"
+      - "--network=host"
+      - "--cap-add=NET_RAW"
+      - "--security-opt=label=disable"
+      - "--env=KEA_LOCKFILE_DIR=none"
+      - "--volume={{ _kea_pathconfig }}:/etc/kea:ro"
+      - "{{ (_kea_containers | selectattr('name', 'equalto', _kea_containernames[_kea_server]) | first).image }}"
+      - "{{ _kea_servers[_kea_server].binary }}"
+      - "-t"
+      - "/etc/kea/{{ _kea_servers[_kea_server].config }}.candidate"
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - kea_containermode | bool
 
 - name: "MMN kea - Activate configuration"
   ansible.builtin.copy:
@@ -41,29 +64,3 @@
   diff: false
   notify: "MMN kea - Restart {{ _kea_server }}"
   when: not ansible_check_mode
-
-- name: "MMN kea - Make sure drop-in directory exists"
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d"
-    state: directory
-    owner: "root"
-    group: "root"
-    mode: "0755"
-  when: kea_restart_on_failure | bool
-
-- name: "MMN kea - Deploy drop-in for restart on failure"
-  ansible.builtin.template:
-    src: "restart.conf.j2"
-    dest: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d/mmn-restart.conf"
-    owner: "root"
-    group: "root"
-    mode: "0644"
-  notify: "MMN kea - Restart {{ _kea_server }}"
-  when: kea_restart_on_failure | bool
-
-- name: "MMN kea - Remove drop-in for restart on failure"
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ _kea_servers[_kea_server].service }}.service.d/mmn-restart.conf"
-    state: absent
-  notify: "MMN kea - Restart {{ _kea_server }}"
-  when: not kea_restart_on_failure | bool

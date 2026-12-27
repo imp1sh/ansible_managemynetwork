@@ -10,3 +10,8 @@ _radvd_blocks: ["prefix", "route", "nat64prefix", "abro"]
 _radvd_multiblocks: ["RDNSS", "DNSSL"]
 # Lists without options: clients { fe80::1; fe80::2; };
 _radvd_lists: ["clients", "AdvRASrcAddress", "autoignoreprefixes"]
+
+# Container mode. podman_containers_all is the complete list if podman_limited_containers is set.
+_radvd_container: >-
+  {{ podman_containers_all | default(podman_containers | default([])) | rejectattr('state', 'equalto', 'absent')
+  | selectattr('name', 'equalto', radvd_containername) | first | default({}) }}

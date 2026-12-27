@@ -51,6 +51,9 @@ The name of the subnet (`LAN`) is only used by Ansible. Everything below it is p
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `kea_restart_on_failure` | `true` | Let systemd restart a server that has failed. Kea refuses to start as long as an interface does not exist, which can happen during boot |
+| `kea_containermode` | `false` | Only deploy the configuration for containers, see [Containers](#containers) |
+| `kea_path_config` | `/mnt/cntr/unsynced/kea/0/etc` | Container mode: directory on the host for the configuration |
+| `kea_containername_dhcp4`, `kea_containername_dhcp6`, `kea_containername_ddns` | `kea-dhcp4`, `kea-dhcp6`, `kea-dhcp-ddns` | Container mode: names in `podman_containers` |
 | `mmn_verbose` | `false` | Print the merged DHCP configuration |
 
 A server is installed and started as soon as it has options or subnets of a group or the host. If it has none (anymore) but another one does, it is stopped and disabled. Without any configuration at all the role does nothing.
@@ -114,6 +117,51 @@ kea_dhcp4_optionshost:
 
 The configuration of this server never shows up in the output of `--diff`. That is not the case for passwords of a lease database in the DHCP options.
 
+## Containers
+
+With the plugin `kea` of [ansible_podman](../ansible_podman/README.md) Kea runs in the [images of ISC](https://gitlab.isc.org/isc-projects/kea-docker) and this role only deploys the configuration. Options and subnets are the same as without containers. Every server is a container of its own:
+
+```yaml
+podman_container_plugin_kea:
+  - "kea-dhcp4"
+  - "kea-dhcp6"
+podman_containers:
+  - name: "kea-dhcp4"
+    state: started
+    network: host
+    image: "docker.cloudsmith.io/isc/docker/kea-dhcp4:3.0.5"
+    restart_sec: 5
+    start_limit_interval_sec: 0
+    cap_add: ["NET_RAW"]
+    volume:
+      - "/mnt/cntr/unsynced/kea/0/etc/:/etc/kea:ro"
+      - "/mnt/cntr/unsynced/kea/0/data/:/var/lib/kea"
+  - name: "kea-dhcp6"
+    state: started
+    network: host
+    image: "docker.cloudsmith.io/isc/docker/kea-dhcp6:3.0.5"
+    restart_sec: 5
+    start_limit_interval_sec: 0
+    volume:
+      - "/mnt/cntr/unsynced/kea/0/etc/:/etc/kea:ro"
+      - "/mnt/cntr/unsynced/kea/0/data/:/var/lib/kea"
+```
+
+- `network: host` is needed, requests of clients do not reach a bridge network. `kea-dhcp4` does not even start without `NET_RAW`.
+- Kea refuses to start as long as an interface does not exist, which can happen during boot. With `restart_sec` and `start_limit_interval_sec` systemd never gives up. Both need `podman_use_quadlet: true`. `kea_restart_on_failure` is only for the packages.
+- Without the volume for `/var/lib/kea` all leases are lost with every new container.
+- The configuration is checked with the image of the container before it becomes active. Only the container of a changed server is restarted.
+- Every server with a configuration needs a container and the other way round, the play stops otherwise. If you do not need a server anymore, set its container to `state: absent`.
+
+This role does not touch the packages in container mode. If they are installed, stop and disable their services or uninstall them before the first run, two servers can not run side by side. To keep the leases, stop the services and copy them:
+
+```bash
+mkdir -p /mnt/cntr/unsynced/kea/0/data
+cp /var/lib/kea/kea-leases*.csv /mnt/cntr/unsynced/kea/0/data/
+```
+
+Do not run this role on its own without `kea_containermode: true` afterwards, it would install and start the packages again.
+
 ## Firewall
 
 The predefined zones of `ansible_nftables` already accept DHCP, apart from `WAN`. Zones of your own need a rule for UDP 547 from `fe80::/10`. Kea receives DHCPv4 requests of directly connected clients with raw sockets, in front of the firewall. So a missing rule does not stop DHCPv4, only not listening on the interface does.
@@ -138,7 +186,7 @@ The role installs whatever version apt prefers. To get Kea 3 on Debian 13, set u
 
 ## Tests
 
-`bash tests/lifecycle.sh` runs the role against podman containers with all three versions and lets a client ask for leases.
+Container mode is covered by `../ansible_podman/tests/router.sh`. `bash tests/lifecycle.sh` runs the role against podman containers with all three versions and lets a client ask for leases.
 
 ## License
 

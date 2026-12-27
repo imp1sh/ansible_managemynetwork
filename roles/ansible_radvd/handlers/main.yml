@@ -1,7 +1,19 @@
 ---
 # Not a restart: while stopping, radvd tells all clients to remove their default route
-- name: "MMN radvd - Reload radvd"
+- name: "MMN radvd - Reload service"
   become: true
   ansible.builtin.service:
     name: "{{ _radvd_service }}"
     state: reloaded
+  listen: "MMN radvd - Reload radvd"
+  when: not radvd_containermode | bool
+
+- name: "MMN radvd - Reload container"
+  become: true
+  ansible.builtin.command:
+    argv: ["podman", "kill", "--signal", "HUP", "{{ radvd_containername }}"]
+  changed_when: true
+  listen: "MMN radvd - Reload radvd"
+  when:
+    - radvd_containermode | bool
+    - _radvd_container.state | default('started') != 'stopped'

@@ -1,0 +1,6 @@
+---
+- name: "MMN radvd - Enable and start service"
+  ansible.builtin.service:
+    name: "{{ _radvd_service }}"
+    enabled: true
+    state: started

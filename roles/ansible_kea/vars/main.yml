@@ -48,3 +48,22 @@ _kea_config:
       {'subnet6': _kea_subnets.dhcp6.values() | sort(attribute='id')}, recursive=true) }}
   ddns:
     DhcpDdns: "{{ {'tsig-keys': [], 'forward-ddns': {}, 'reverse-ddns': {}} | combine(_kea_options.ddns, recursive=true) }}"
+
+# Container mode. ansible_podman reduces podman_containers to podman_limited_containers
+# and keeps the complete list in podman_containers_all.
+_kea_containernames:
+  dhcp4: "{{ kea_containername_dhcp4 }}"
+  dhcp6: "{{ kea_containername_dhcp6 }}"
+  ddns: "{{ kea_containername_ddns }}"
+_kea_containers: >-
+  {{ podman_containers_all | default(podman_containers | default([])) | rejectattr('state', 'equalto', 'absent')
+  | selectattr('name', 'in', _kea_containernames.values()) | list }}
+_kea_containerservers: >-
+  {{ _kea_containernames | dict2items | selectattr('value', 'in', _kea_containers | map(attribute='name') | list)
+  | map(attribute='key') | list }}
+_kea_limitedservers: >-
+  {{ _kea_containernames | dict2items | selectattr('value', 'in', podman_containers | default([]) | map(attribute='name') | list)
+  | map(attribute='key') | list }}
+
+# Servers to configure in this run
+_kea_deploy: "{{ _kea_active | intersect(_kea_limitedservers) if kea_containermode | bool else _kea_active }}"

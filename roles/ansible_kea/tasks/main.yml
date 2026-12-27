@@ -1,16 +1,15 @@
 ---
 - name: "MMN kea - Is any server configured?"
-  when: _kea_active | length > 0
+  when: _kea_active | length > 0 or kea_containermode | bool
   become: true
   block:
     - name: "MMN kea - Setting OS variables"
       ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
       vars:
         params:
-          files:
-            - "{{ ansible_facts['distribution'] }}.yml"
-            - "{{ ansible_facts['os_family'] }}.yml"
-            - "default.yml"
+          files: >-
+            {{ ['Container.yml'] if kea_containermode | bool else
+            [ansible_facts['distribution'] ~ '.yml', ansible_facts['os_family'] ~ '.yml', 'default.yml'] }}
           paths:
             - "{{ role_path }}/vars"
 
@@ -19,28 +18,47 @@
         msg: >-
           {{ ansible_facts['distribution'] }} is not known to this role, vars/default.yml with the names of
           Debian is used.
-      when: ansible_facts['os_family'] != 'Debian'
+      when:
+        - ansible_facts['os_family'] != 'Debian'
+        - not kea_containermode | bool
 
     - name: "MMN kea - Run input checks"
       ansible.builtin.include_tasks: checks.yml
 
     - name: "MMN kea - Install packages"
       ansible.builtin.include_tasks: 01install.yml
+      when: not kea_containermode | bool
 
-    # In check mode a missing package has not been installed, so there is nothing to compare with
+    - name: "MMN kea - Prepare container mode"
+      ansible.builtin.include_tasks: 01container.yml
+      when: kea_containermode | bool
+
+    # In check mode a missing package or directory has not been created, so there is nothing to compare with
     - name: "MMN kea - Deploy configuration"
       ansible.builtin.include_tasks: 02deploy.yml
-      loop: "{{ _kea_active }}"
+      loop: "{{ _kea_deploy }}"
       loop_control:
         loop_var: _kea_server
-      when: not (ansible_check_mode and _kea_servers[_kea_server].package in packages_installrole)
+      when: >-
+        not (ansible_check_mode and ((_kea_directory is changed) if kea_containermode | bool
+        else _kea_servers[_kea_server].package in packages_installrole))
+
+    - name: "MMN kea - Configure restart on failure"
+      ansible.builtin.include_tasks: 03restart.yml
+      loop: "{{ _kea_deploy }}"
+      loop_control:
+        loop_var: _kea_server
+      when:
+        - not kea_containermode | bool
+        - not (ansible_check_mode and _kea_servers[_kea_server].package in packages_installrole)
 
     - name: "MMN kea - Handle services"
-      ansible.builtin.include_tasks: 03service.yml
+      ansible.builtin.include_tasks: 04service.yml
+      when: not kea_containermode | bool
 
 - name: "MMN kea - Skip status feedback"
   ansible.builtin.debug:
     msg: >-
       The role kea did not run on host {{ inventory_hostname }} because there are neither options nor subnets for
       it in kea_dhcp4_*, kea_dhcp6_* and kea_ddns_*.
-  when: _kea_active | length == 0
+  when: _kea_active | length == 0 and not kea_containermode | bool

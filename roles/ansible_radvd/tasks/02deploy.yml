@@ -6,11 +6,5 @@
     owner: "root"
     group: "root"
     mode: "0644"
-    validate: "{{ _radvd_binary }} --logmethod stderr_clean --configtest --config %s"
+    validate: "{{ _radvd_validate }}"
   notify: "MMN radvd - Reload radvd"
-
-- name: "MMN radvd - Enable and start service"
-  ansible.builtin.service:
-    name: "{{ _radvd_service }}"
-    enabled: true
-    state: started

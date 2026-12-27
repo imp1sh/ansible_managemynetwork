@@ -60,11 +60,37 @@ Which options exist depends on the version, Debian 12 comes with radvd 2.19 and 
 | `radvd_interfacesgroup` | `{}` | Interfaces of groups. The keys are names of Ansible groups, `all` is valid as well |
 | `radvd_interfacedefault` | `AdvSendAdvert: true`, `MaxRtrAdvInterval: 200` | Options of every interface |
 | `radvd_prefixdefault` | `AdvPreferredLifetime: 2700`, `AdvValidLifetime: 5400` | Options of every prefix |
+| `radvd_containermode` | `false` | Only deploy the configuration for a container, see [Container](#container) |
+| `radvd_path_config` | `/mnt/cntr/unsynced/radvd/0/etc` | Container mode: directory on the host for `radvd.conf` |
+| `radvd_containername` | `radvd0` | Container mode: name in `podman_containers` |
 | `mmn_verbose` | `false` | Print the merged interfaces |
 
 Precedence: default < group < host. Dictionaries are merged, lists are replaced.
 
 The lifetimes are those of [RFC 9096](https://www.rfc-editor.org/rfc/rfc9096). If the provider replaces a prefix, radvd announces the new one but does not withdraw the old one. Clients may still use it for up to 45 minutes. With the defaults of radvd that would be up to 4 hours.
+
+## Container
+
+With the plugin `radvd` of [ansible_podman](../ansible_podman/README.md) radvd runs in a container and this role only deploys the configuration:
+
+```yaml
+podman_container_plugin_radvd:
+  - "radvd0"
+podman_containers:
+  - name: "radvd0"
+    state: started
+    network: host
+    image: "ghcr.io/cplieger/docker-radvd:v3.1.9"
+    cap_add: ["NET_RAW"]
+    volume:
+      - "/mnt/cntr/unsynced/radvd/0/etc/:/etc/radvd:ro"
+```
+
+- The radvd project does not publish an image, the one above is from a third party. Any other one works as well if `radvd` is in its path, it reads the mounted `radvd.conf` and it reloads on SIGHUP.
+- Mount the directory and not the file, or the container never gets to see a change.
+- The configuration is checked with the image of the container. Changes are applied with a reload here, too. A new image needs a restart, clients are without a default route until radvd is back.
+- In a container radvd can not change settings of the interfaces of the host, e.g. the MTU. What it announces is not affected.
+- This role does not touch the package in container mode. If it is installed, stop and disable its service or uninstall it before the first run, or both send advertisements. Do not run this role on its own without `radvd_containermode: true` afterwards, it would install and start the package again.
 
 ## Behaviour
 
@@ -79,7 +105,7 @@ Debian 12 and 13. There is no imagebuilder support, on OpenWrt use `ansible_open
 
 ## Tests
 
-`bash tests/lifecycle.sh` runs the role against podman containers with a client that is plugged in later.
+Container mode is covered by `../ansible_podman/tests/router.sh`. `bash tests/lifecycle.sh` runs the role against podman containers with a client that is plugged in later.
 
 ## License
 

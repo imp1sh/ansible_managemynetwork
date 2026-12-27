@@ -5,5 +5,5 @@ _radvd_packages:
   - "radvd"
   - "procps"
 _radvd_service: "radvd"
-_radvd_binary: "/usr/sbin/radvd"
+_radvd_validate: "/usr/sbin/radvd --logmethod stderr_clean --configtest --config %s"
 _radvd_config: "/etc/radvd.conf"

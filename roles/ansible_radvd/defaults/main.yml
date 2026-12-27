@@ -15,3 +15,12 @@ radvd_interfacedefault:
 radvd_prefixdefault:
   AdvPreferredLifetime: 2700
   AdvValidLifetime: 5400
+
+# Container mode: only deploy the configuration for a container of ansible_podman,
+# which sets this if the container is in podman_container_plugin_radvd.
+radvd_containermode: false
+# Directory on the host for radvd.conf. Mount the directory and not the file, or
+# the container never gets to see a change.
+radvd_path_config: "/mnt/cntr/unsynced/radvd/0/etc"
+# Name in podman_containers
+radvd_containername: "radvd0"

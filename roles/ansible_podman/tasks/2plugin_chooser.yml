@@ -194,3 +194,21 @@
     - podman_container_plugin_netbootxyz is defined
     - podman_containers is defined
     - _podman_containers_for_plugins | rejectattr('state', 'equalto', 'absent') | list | map(attribute='name') | intersect(podman_container_plugin_netbootxyz) | length > 0
+
+# KEA
+- name: "MMN Podman - Plugin kea"
+  ansible.builtin.include_tasks:
+    file: plugin_kea.yml
+  when:
+    - podman_container_plugin_kea is defined
+    - podman_containers is defined
+    - _podman_containers_for_plugins | rejectattr('state', 'equalto', 'absent') | list | map(attribute='name') | intersect(podman_container_plugin_kea) | length > 0
+
+# RADVD
+- name: "MMN Podman - Plugin radvd"
+  ansible.builtin.include_tasks:
+    file: plugin_radvd.yml
+  when:
+    - podman_container_plugin_radvd is defined
+    - podman_containers is defined
+    - _podman_containers_for_plugins | rejectattr('state', 'equalto', 'absent') | list | map(attribute='name') | intersect(podman_container_plugin_radvd) | length > 0

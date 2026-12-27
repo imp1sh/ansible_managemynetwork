@@ -1,0 +1,19 @@
+---
+# Used instead of the file of the distribution if kea_containermode is set. The
+# images of ISC run Kea as root.
+_kea_group: "root"
+_kea_pathconfig: "{{ kea_path_config }}"
+_kea_serviceprefix: "{{ '' if podman_use_quadlet | default(false) | bool else 'container-' }}"
+_kea_servers:
+  dhcp4:
+    service: "{{ _kea_serviceprefix }}{{ kea_containername_dhcp4 }}"
+    binary: "/usr/sbin/kea-dhcp4"
+    config: "kea-dhcp4.conf"
+  dhcp6:
+    service: "{{ _kea_serviceprefix }}{{ kea_containername_dhcp6 }}"
+    binary: "/usr/sbin/kea-dhcp6"
+    config: "kea-dhcp6.conf"
+  ddns:
+    service: "{{ _kea_serviceprefix }}{{ kea_containername_ddns }}"
+    binary: "/usr/sbin/kea-dhcp-ddns"
+    config: "kea-dhcp-ddns.conf"

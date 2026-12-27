@@ -1,0 +1,28 @@
+---
+- name: "MMN kea - Validate that every server has a container"
+  ansible.builtin.assert:
+    that:
+      - _kea_active | difference(_kea_containerservers) | length == 0
+    fail_msg: >-
+      There is a configuration for {{ _kea_active | difference(_kea_containerservers) | join(', ') }}, but no container in
+      podman_containers. Expected names: {{ _kea_containernames }}, see kea_containername_*.
+    quiet: true
+
+# The container would be restarted over and over again
+- name: "MMN kea - Validate that every container has a configuration"
+  ansible.builtin.assert:
+    that:
+      - _kea_containerservers | difference(_kea_active) | length == 0
+    fail_msg: >-
+      There is a container for {{ _kea_containerservers | difference(_kea_active) | join(', ') }}, but neither options nor
+      subnets. Set the state of the container to absent if it is not needed anymore.
+    quiet: true
+
+- name: "MMN kea - Make sure configuration directory exists"
+  ansible.builtin.file:
+    path: "{{ _kea_pathconfig }}"
+    state: directory
+    owner: "root"
+    group: "{{ _kea_group }}"
+    mode: "0750"
+  register: _kea_directory

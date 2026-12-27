@@ -1,0 +1,7 @@
+---
+# Used instead of the file of the distribution if radvd_containermode is set
+_radvd_config: "{{ radvd_path_config }}/radvd.conf"
+# With the image of the container, so the version is the right one
+_radvd_validate: >-
+  podman run --rm --network=none --security-opt=label=disable --entrypoint=radvd --volume=%s:/tmp/radvd.conf:ro
+  {{ _radvd_container.image }} --logmethod stderr_clean --configtest --config /tmp/radvd.conf

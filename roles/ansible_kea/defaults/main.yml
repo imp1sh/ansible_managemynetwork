@@ -32,5 +32,16 @@ kea_ddns_optionsgroup: {}
 kea_ddns_optionshost: {}
 
 # Let systemd restart a server that has failed. Kea refuses to start if an
-# interface does not exist yet, which can happen during boot.
+# interface does not exist yet, which can happen during boot. Not used in
+# container mode, see restart_sec in ansible_podman.
 kea_restart_on_failure: true
+
+# Container mode: only deploy the configuration for containers of ansible_podman,
+# which sets this for the containers in podman_container_plugin_kea.
+kea_containermode: false
+# Directory on the host, has to be mounted to /etc/kea
+kea_path_config: "/mnt/cntr/unsynced/kea/0/etc"
+# Names in podman_containers, every server has a container of its own
+kea_containername_dhcp4: "kea-dhcp4"
+kea_containername_dhcp6: "kea-dhcp6"
+kea_containername_ddns: "kea-dhcp-ddns"

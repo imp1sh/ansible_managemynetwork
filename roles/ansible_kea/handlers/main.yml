@@ -6,6 +6,9 @@
     name: "{{ _kea_servers.dhcp4.service }}"
     state: restarted
     daemon_reload: true
+  when: >-
+    not kea_containermode | bool or
+    _kea_containers | selectattr('name', 'equalto', kea_containername_dhcp4) | rejectattr('state', 'equalto', 'stopped') | list | length > 0
 
 - name: "MMN kea - Restart dhcp6"
   become: true
@@ -13,6 +16,9 @@
     name: "{{ _kea_servers.dhcp6.service }}"
     state: restarted
     daemon_reload: true
+  when: >-
+    not kea_containermode | bool or
+    _kea_containers | selectattr('name', 'equalto', kea_containername_dhcp6) | rejectattr('state', 'equalto', 'stopped') | list | length > 0
 
 - name: "MMN kea - Restart ddns"
   become: true
@@ -20,3 +26,6 @@
     name: "{{ _kea_servers.ddns.service }}"
     state: restarted
     daemon_reload: true
+  when: >-
+    not kea_containermode | bool or
+    _kea_containers | selectattr('name', 'equalto', kea_containername_ddns) | rejectattr('state', 'equalto', 'stopped') | list | length > 0
