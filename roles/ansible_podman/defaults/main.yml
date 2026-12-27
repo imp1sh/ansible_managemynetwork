@@ -10,8 +10,14 @@ podman_deployroot: "/"
 podman_deploypath_containersconfig: "{{ podman_deployroot }}etc/containers/containers.conf"
 podman_deploypath_containersnetworks: "{{ podman_deployroot }}etc/containers/networks"
 podman_deploypath_containersstorage: "{{ podman_deployroot }}etc/containers/storage.conf"
+podman_deploypath_containersconfigdropin: "{{ podman_deployroot }}etc/containers/containers.conf.d/50-mmn-firewall.conf"
 podman_deploypath_hotplug_iface: "{{ podman_deployroot }}etc/hotplug.d/iface"
 podman_deploypath_initscript: "{{ podman_deployroot }}etc/init.d"
+# Who creates the firewall rules for bridge networks: iptables, nftables or none.
+# null keeps the default of the distribution. With "none" podman neither
+# masquerades nor publishes ports, ansible_nftables has to do that. Not used on
+# OpenWrt, there it is always none.
+podman_firewall_driver: null
 # Enable the shipped podman-auto-update.timer so Podman itself reconciles
 # containers carrying the io.containers.autoupdate=label against the registry
 # (digest comparison) on the timer's schedule. Off by default; opt in per host.

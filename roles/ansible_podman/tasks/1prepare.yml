@@ -9,6 +9,35 @@
         enabled: true
         state: started
 
+    - name: "MMN Podman - Validate podman_firewall_driver variable"
+      ansible.builtin.assert:
+        that:
+          - podman_firewall_driver in ['iptables', 'nftables', 'none']
+        fail_msg: "podman_firewall_driver must be iptables, nftables, none or null."
+        quiet: true
+      when: podman_firewall_driver is not none
+
+    # Before any network or container is created
+    - name: "MMN Podman - Make sure containers.conf.d exists"
+      ansible.builtin.file:
+        path: "{{ podman_deploypath_containersconfigdropin | dirname }}"
+        state: directory
+        mode: "0755"
+      when: podman_firewall_driver is not none
+
+    - name: "MMN Podman - Deploy firewall driver"
+      ansible.builtin.template:
+        src: "containers_firewall.conf.j2"
+        dest: "{{ podman_deploypath_containersconfigdropin }}"
+        mode: "0644"
+      when: podman_firewall_driver is not none
+
+    - name: "MMN Podman - Remove firewall driver"
+      ansible.builtin.file:
+        path: "{{ podman_deploypath_containersconfigdropin }}"
+        state: absent
+      when: podman_firewall_driver is none
+
     - name: "MMN Podman - Create networks"
       containers.podman.podman_network:
         debug: "{{ item.debug | default(omit) }}"

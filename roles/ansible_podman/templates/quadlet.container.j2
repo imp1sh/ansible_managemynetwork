@@ -5,6 +5,9 @@
 Description=Podman container {{ podman_container.name }}
 After=network-online.target
 Wants=network-online.target
+{% if podman_container.start_limit_interval_sec is defined %}
+StartLimitIntervalSec={{ podman_container.start_limit_interval_sec }}
+{% endif %}
 
 [Container]
 Image={{ podman_container.image }}
@@ -143,6 +146,9 @@ ShmSize={{ podman_container.shm_size }}
 
 [Service]
 Restart=always
+{% if podman_container.restart_sec is defined %}
+RestartSec={{ podman_container.restart_sec }}
+{% endif %}
 TimeoutStopSec={{ podman_container.stop_timeout | default(10) }}
 TimeoutStartSec={{ podman_container.start_timeout | default(180) }}
 {% if podman_container.kill_signal is defined %}

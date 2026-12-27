@@ -139,6 +139,18 @@ podman_networks:
 ```
 
 
+## Firewall
+
+By default podman creates its own firewall rules for bridge networks. Set `podman_firewall_driver` to `iptables`, `nftables` or `none` to change that, `null` keeps the default of the distribution. The setting is written to `/etc/containers/containers.conf.d/50-mmn-firewall.conf`. On OpenWrt it is always `none`.
+
+With `none` podman neither masquerades nor publishes ports, so all rules can be managed by [ansible_nftables](../ansible_nftables/README.md#containers-without-firewall-rules-of-podman):
+
+- Do not set `ports`, use `nftables_redirectshost` instead.
+- Containers that are the target of a redirect need a fixed `ip` and `ip6`, other ones do not.
+- Containers with `network: host` are not affected, for them the rules of the host apply.
+
+Rules that podman has already created stay until the next reboot. So reboot after changing the driver on a host with running containers.
+
 ## Storage
 You can define where podman data will be stored by setting this variable.
 ```
@@ -186,7 +198,12 @@ Supported `podman_containers` keys mapped to the `.container` file: `name`,
 `tmpfs`, `selinux_type`, `selinux_disable`.
 Note: the Quadlet `IP6=` key is used for IPv6 (not `IPv6=`).
 Optional tuning keys: `stop_timeout` (default 10), `start_timeout` (default
-180), `kill_signal` (e.g. `SIGINT` for PostgreSQL smart shutdown).
+180), `kill_signal` (e.g. `SIGINT` for PostgreSQL smart shutdown),
+`restart_sec` and `start_limit_interval_sec` (defaults of systemd: 100ms and
+10s). systemd gives up after 5 starts within that interval. Set
+`restart_sec: 5` and `start_limit_interval_sec: 0` for a container that has to
+be tried again forever, e.g. because it needs a network interface that shows up
+late during boot.
 
 `devices` (list) → `AddDevice=`, `group_add` (list) → `GroupAdd=`,
 `shm_size` (e.g. `8g`) → `ShmSize=`, `seccomp_profile` (e.g. `unconfined`)
