@@ -897,6 +897,46 @@ nftables_ruleshost:
 
 With `accept_dnat` every published port is reachable from that zone.
 
+### Containers without firewall rules of podman
+
+With `podman_firewall_driver: "none"` in [ansible_podman](../ansible_podman/README.md#firewall) this role does everything. Outgoing connections are masqueraded by `WAN`, published ports are redirects to the fixed address of the container:
+
+```yaml
+podman_firewall_driver: "none"
+podman_networks:
+  - name: "podmannet0"
+    driver: "bridge"
+    ipv6: true
+    net_config:
+      - {subnet: "10.99.7.0/24", gateway: "10.99.7.1"}
+      - {subnet: "fd00:7::/64", gateway: "fd00:7::1"}
+nftables_zoneshost:
+  WAN:
+    devices: ["eth0"]
+  CONTAINERS:
+    devices: ["podman*"]
+    input: "REJECT"
+    forward: "ACCEPT"
+    output: "ACCEPT"
+nftables_forwardingshost:
+  - src: "CONTAINERS"
+    dest: "WAN"
+nftables_ruleshost:
+  "Container DNS":
+    src: "CONTAINERS"
+    dest_port: 53
+    target: "ACCEPT"
+nftables_redirectshost:
+  "Webserver":
+    src: "WAN"
+    src_dport: 443
+    dest: "CONTAINERS"
+    dest_ip: ["10.99.7.10", "fd00:7::10"]
+    proto: "tcp"
+```
+
+`accept_dnat` is not needed here.
+
 ## Logging
 
 `nftables_default_log` decides globally if packets that are rejected or dropped by a policy are logged. `log` of a zone overrides it in both directions:
