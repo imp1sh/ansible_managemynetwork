@@ -2,10 +2,10 @@
 {% if nb_vlan_groups is defined and nb_vlan_groups %}
 nb_vlan_groups:
 {% for name, grp in nb_vlan_groups.items() %}
-  {{ name }}:
+  {{ name | to_json(ensure_ascii=false) }}:
     id: {{ grp.id }}
-    name: {{ grp.name }}
-    slug: {{ grp.slug | quote }}
+    name: {{ grp.name | to_json(ensure_ascii=false) }}
+    slug: {{ grp.slug | to_json(ensure_ascii=false) }}
 {% if grp.min_vid is defined %}
     min_vid: {{ grp.min_vid }}
 {% endif %}
@@ -13,10 +13,10 @@ nb_vlan_groups:
     max_vid: {{ grp.max_vid }}
 {% endif %}
 {% if grp.scope_type is defined and grp.scope_type %}
-    scope_type: {{ grp.scope_type | quote }}
+    scope_type: {{ grp.scope_type | to_json(ensure_ascii=false) }}
 {% endif %}
 {% if grp.scope_id is defined and grp.scope_id %}
-    scope_id: {{ grp.scope_id | quote }}
+    scope_id: {{ grp.scope_id | to_json(ensure_ascii=false) }}
 {% endif %}
 {% endfor %}
 {% endif %}
@@ -26,26 +26,26 @@ nb_vlans:
   "{{ vlan_id }}":
     id: {{ v.id }}
     vid: {{ v.vid }}
-    name: {{ v.name | quote }}
+    name: {{ v.name | to_json(ensure_ascii=false) }}
 {% if v.group %}
-    group: {{ v.group | quote }}
+    group: {{ v.group | to_json(ensure_ascii=false) }}
 {% endif %}
 {% if v.group_id %}
     group_id: {{ v.group_id }}
 {% endif %}
 {% if v.status %}
-    status: {{ v.status | quote }}
+    status: {{ v.status | to_json(ensure_ascii=false) }}
 {% endif %}
 {% if v.role %}
-    role: {{ v.role | quote }}
+    role: {{ v.role | to_json(ensure_ascii=false) }}
 {% endif %}
 {% if v.description %}
-    description: {{ v.description | quote }}
+    description: {{ v.description | to_json(ensure_ascii=false) }}
 {% endif %}
 {% if (v.subnets | default([]) | length) > 0 %}
     subnets:
 {% for sn in v.subnets %}
-      - prefix: {{ sn.prefix | quote }}
+      - prefix: {{ sn.prefix | to_json(ensure_ascii=false) }}
         id: {{ sn.id }}
 {% endfor %}
 {% else %}

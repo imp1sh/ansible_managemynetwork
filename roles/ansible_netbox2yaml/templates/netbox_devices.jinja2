@@ -2,30 +2,30 @@
 {% if nb_devices_fetched is defined %}
 nb_devices:
 {% for device in nb_devices_fetched %}
-  "{{ device.value.name }}":
+  {{ device.value.name | to_json(ensure_ascii=false) }}:
     id: {{ device.key }}
 {% if device.value.description != "" %}
-    description: "{{ device.value.description }}"
+    description: {{ device.value.description | to_json(ensure_ascii=false) }}
 {% endif %}
 {% if device.value.comment is defined and device.value.comment != "" %}
-    comments: "{{ device.value.comment }}"
+    comments: {{ device.value.comment | to_json(ensure_ascii=false) }}
 {% endif %}
 {% if device.value.role is defined %}
-    device_role: {{ device.value.role | default('""', true) }}
+    device_role: {{ device.value.role | default('', true) | to_json(ensure_ascii=false) }}
 {% endif %}
-    device_type: {{ device.value.device_type }}
-    primary_ip4: "{{ device.value.primary_ip4.address | default("") }}"
-    primary_ip6: "{{ device.value.primary_ip6.address | default("") }}"
+    device_type: {{ device.value.device_type | to_json(ensure_ascii=false) }}
+    primary_ip4: {{ device.value.primary_ip4.address | default("") | to_json(ensure_ascii=false) }}
+    primary_ip6: {{ device.value.primary_ip6.address | default("") | to_json(ensure_ascii=false) }}
 {% if device.value.serial is defined and device.value.serial != "" %}
-    serial: "{{ device.value.serial }}"
+    serial: {{ device.value.serial | to_json(ensure_ascii=false) }}
 {% endif %}
-    site: {{ device.value.site | default({}, true) }}
-    status: "{{ device.value.status.value | default("") }}"
+    site: {{ device.value.site | default({}, true) | to_json(ensure_ascii=false) }}
+    status: {{ device.value.status.value | default("") | to_json(ensure_ascii=false) }}
     interfaces:
 {% for interface in dict_interfaces[device.key|int]|default([], true) %}
-      {{ interface.name }}:
+      {{ interface.name | to_json(ensure_ascii=false) }}:
 {% if interface.mac is defined and interface.mac %}
-        mac: {{ interface.mac }}
+        mac: {{ interface.mac | to_json(ensure_ascii=false) }}
 {% endif %}
 {% set _ips = (dict_ips | default({}))[interface.ips|int] | default([], true) %}
 {% set _ip4 = _ips | selectattr('family', 'eq', 4) | sort(attribute='ip_id') | map(attribute='address') | list %}

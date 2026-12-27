@@ -3,7 +3,7 @@
 nb_prefixes_by_name:
 {% for key, value in nb_prefixes_by_name.items() %}
 {% if key %}
-  {{ key }}:
+  {{ key | to_json(ensure_ascii=false) }}:
 {% if value.4 is defined %}
     "4":
       prefix: {{ value.4.prefix }}
@@ -24,10 +24,10 @@ nb_prefixes_by_name:
 nb_prefixes_by_network:
 {% for key, value in nb_prefixes_by_network.items() %}
 {% if key %}
-  "{{ key }}":
+  {{ key | to_json(ensure_ascii=false) }}:
 {% for attr_key, attr_value in value.items() %}
 {% if attr_value is defined and attr_value is not none %}
-    {{ attr_key }}: {{ attr_value | to_json if (attr_value is mapping or (attr_value is iterable and attr_value is not string)) else (attr_value | string | quote if attr_value is string else attr_value) }}
+    {{ attr_key }}: {{ attr_value | to_json(ensure_ascii=false) }}
 {% endif %}
 {% endfor %}
 {% endif %}
