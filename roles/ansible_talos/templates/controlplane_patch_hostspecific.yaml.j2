@@ -53,6 +53,19 @@ apiVersion: v1alpha1
 kind: KernelModuleConfig
 name: "{{ module }}"
 {% endfor %}
+{% if clusternode.dhcp4_interface is defined %}
+---
+# With an explicit link/DHCP document Talos configures no other interface by itself.
+apiVersion: v1alpha1
+kind: LinkConfig
+name: {{ clusternode.dhcp4_interface }}
+up: true
+---
+apiVersion: v1alpha1
+kind: DHCPv4Config
+name: {{ clusternode.dhcp4_interface }}
+clientIdentifier: mac
+{% endif %}
 {% if talos_cluster.value.vip is defined %}
 ---
 apiVersion: v1alpha1

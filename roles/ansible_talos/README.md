@@ -159,6 +159,24 @@ hosts_controlplane:
 Each entry renders a `KernelModuleConfig` document in the host patch. This is
 required for the NVIDIA GPU extensions.
 
+### Use only one network interface
+
+By default Talos runs DHCP on every physical interface. A second one that gets a
+lease (a USB dock, a spare port) can take over the default route, and the node is no
+longer reachable from other networks. Name the interface to use with
+`dhcp4_interface`; Talos then leaves all others unconfigured:
+
+```yaml
+hosts_controlplane:
+  - name: "talos1"
+    ip4: ["10.10.112.173/24"]
+    dhcp4_interface: "enp191s0"
+```
+
+It renders a `LinkConfig` (`up: true`) and a `DHCPv4Config` document in the host patch.
+A wrong name takes the node off the network: test it first with
+`talosctl apply-config --mode try`, which reverts by itself.
+
 ### Kubelet settings
 
 Set fields of the kubelet's configuration (`KubeletConfiguration`) per node with
