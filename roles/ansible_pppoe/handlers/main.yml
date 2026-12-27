@@ -1,0 +1,19 @@
+---
+# Cuts the connection for a few seconds, the provider may assign a new prefix.
+# Connections that this run has started already use the new configuration.
+- name: "MMN pppoe - Redial changed connections"
+  become: true
+  ansible.builtin.systemd:
+    name: "pppoe@{{ _pppoe_name }}.service"
+    state: restarted
+    daemon_reload: true
+  loop: "{{ _pppoe_present }}"
+  loop_control:
+    loop_var: _pppoe_name
+    index_var: _pppoe_index
+  when:
+    - not ansible_check_mode
+    - _pppoe_started.results[_pppoe_index] is not changed
+    - >-
+      _pppoe_unit is changed or _pppoe_secrets.results[_pppoe_index] is changed
+      or _pppoe_peers.results[_pppoe_index] is changed

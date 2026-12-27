@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: ansible_pppoe
+  author: Jochen Demmer
+  description: PPPoE dial-in with pppd
+  company: libcom.de
+  issue_tracker_url: https://github.com/imp1sh/ansible_managemynetwork/issues
+  license: BSD-3-Clause
+  min_ansible_version: "2.11"
+  platforms:
+    - name: Debian
+      versions:
+        - trixie
+  galaxy_tags: [pppoe, pppd, dsl, router, network]
+dependencies: []

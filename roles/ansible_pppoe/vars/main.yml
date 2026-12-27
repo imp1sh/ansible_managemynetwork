@@ -1,0 +1,14 @@
+---
+_pppoe_groups: "{{ ['all'] + (group_names | sort) }}"
+_pppoe_merged: >-
+  {{ ((_pppoe_groups | select('in', pppoe_connectionsgroup) | map('extract', pppoe_connectionsgroup) | list)
+  + [pppoe_connectionshost]) | combine(recursive=true) }}
+
+# Names of connections by state
+_pppoe_absent: >-
+  {{ _pppoe_merged | dict2items | selectattr('value.state', 'defined') | selectattr('value.state', 'equalto', 'absent')
+  | map(attribute='key') | list }}
+_pppoe_present: "{{ _pppoe_merged.keys() | difference(_pppoe_absent) | sort }}"
+
+# The connection of the current loop
+_pppoe_connection: "{{ {'ifname': 'pppoe-' ~ _pppoe_name} | combine(pppoe_connectiondefault, _pppoe_merged[_pppoe_name]) }}"

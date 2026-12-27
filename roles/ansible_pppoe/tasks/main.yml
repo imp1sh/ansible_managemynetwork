@@ -1,0 +1,39 @@
+---
+- name: "MMN pppoe - Is any connection defined?"
+  when: _pppoe_merged | length > 0
+  become: true
+  block:
+    - name: "MMN pppoe - Setting OS variables"
+      ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', params) }}"
+      vars:
+        params:
+          files:
+            - "{{ ansible_facts['distribution'] }}.yml"
+            - "{{ ansible_facts['os_family'] }}.yml"
+            - "default.yml"
+          paths:
+            - "{{ role_path }}/vars"
+
+    - name: "MMN pppoe - Run input checks"
+      ansible.builtin.include_tasks: checks.yml
+
+    - name: "MMN pppoe - Install package"
+      ansible.builtin.include_tasks: 01install.yml
+
+    # In check mode a missing package has not been installed, so there is nothing to compare with
+    - name: "MMN pppoe - Deploy connections"
+      ansible.builtin.include_tasks: 02deploy.yml
+      when: not (ansible_check_mode and packages_installrole | length > 0)
+
+    - name: "MMN pppoe - Remove connections"
+      ansible.builtin.include_tasks: 03remove.yml
+      loop: "{{ _pppoe_absent }}"
+      loop_control:
+        loop_var: _pppoe_name
+
+- name: "MMN pppoe - Skip status feedback"
+  ansible.builtin.debug:
+    msg: >-
+      The role pppoe did not run on host {{ inventory_hostname }} because there are no connections for it in
+      pppoe_connectionsgroup and pppoe_connectionshost.
+  when: _pppoe_merged | length == 0

@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description=PPPoE connection %i
+After=network.target
+# Never give up, e.g. if the device shows up late during boot
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart={{ _pppoe_binary }} call pppoe-%i nodetach nolog
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

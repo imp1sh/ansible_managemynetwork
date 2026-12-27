@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+plugin pppoe.so
+nic-{{ _pppoe_connection.device }}
+ifname {{ _pppoe_connection.ifname }}
+file {{ _pppoe_pathpeers }}/pppoe-{{ _pppoe_name }}.secret
+# The provider does not authenticate itself
+noauth
+noipdefault
+{{ 'defaultroute' if _pppoe_connection.defaultroute | bool else 'nodefaultroute' }}
+{{ '+ipv6' if _pppoe_connection.ipv6 | bool else 'noipv6' }}
+mtu {{ _pppoe_connection.mtu }}
+mru {{ _pppoe_connection.mtu }}
+persist
+maxfail 0
+holdoff {{ _pppoe_connection.holdoff }}
+lcp-echo-interval {{ _pppoe_connection.lcp_echo_interval }}
+lcp-echo-failure {{ _pppoe_connection.lcp_echo_failure }}
+{% for option in _pppoe_connection.options %}
+{{ option }}
+{% endfor %}

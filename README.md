@@ -65,6 +65,7 @@ This collection will offer support for:
 | [ansible_openwrtwireless](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_openwrtwireless/README.md) | — | yes | yes |
 | [ansible_packages](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_packages/README.md) | yes | yes | yes |
 | [ansible_podman](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_podman/README.md) | yes | yes | yes |
+| [ansible_pppoe](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_pppoe/README.md) | yes | — | — |
 | [ansible_prometheus](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_prometheus/README.md) | yes | — | — |
 | [ansible_qemuagent](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_qemuagent/README.md) | yes | — | — |
 | [ansible_radvd](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_radvd/README.md) | yes | — | — |

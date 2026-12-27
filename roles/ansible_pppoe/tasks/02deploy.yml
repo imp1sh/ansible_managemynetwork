@@ -1,0 +1,73 @@
+---
+# pppd only reports an unrecognized option if the device does not exist
+- name: "MMN pppoe - Look for devices"
+  ansible.builtin.stat:
+    path: "/sys/class/net/{{ _pppoe_connection.device }}"
+  register: _pppoe_devices
+  loop: "{{ _pppoe_present }}"
+  loop_control:
+    loop_var: _pppoe_name
+
+- name: "MMN pppoe - Validate devices"
+  ansible.builtin.assert:
+    that:
+      - result.stat.exists
+    fail_msg: "The device of the connection \"{{ result._pppoe_name }}\" does not exist. Create it first, e.g. with ansible_systemd_networkd."
+    quiet: true
+  loop: "{{ _pppoe_devices.results }}"
+  loop_control:
+    loop_var: result
+    label: "{{ result._pppoe_name }}"
+
+# Not the unit of the distribution, it gives up if the device shows up late during boot
+- name: "MMN pppoe - Deploy systemd unit"
+  ansible.builtin.template:
+    src: "pppoe@.service.j2"
+    dest: "/etc/systemd/system/pppoe@.service"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  register: _pppoe_unit
+  notify: "MMN pppoe - Redial changed connections"
+
+# A file of its own, so that mistakes in the configuration can be shown
+- name: "MMN pppoe - Deploy credentials"
+  ansible.builtin.template:
+    src: "secret.j2"
+    dest: "{{ _pppoe_pathpeers }}/pppoe-{{ _pppoe_name }}.secret"
+    owner: "root"
+    group: "root"
+    mode: "0600"
+  register: _pppoe_secrets
+  no_log: true
+  loop: "{{ _pppoe_present }}"
+  loop_control:
+    loop_var: _pppoe_name
+  notify: "MMN pppoe - Redial changed connections"
+
+- name: "MMN pppoe - Deploy configuration"
+  ansible.builtin.template:
+    src: "peer.j2"
+    dest: "{{ _pppoe_pathpeers }}/pppoe-{{ _pppoe_name }}"
+    owner: "root"
+    group: "root"
+    mode: "0600"
+    # The file with the credentials may not exist yet in check mode
+    validate: "{{ omit if ansible_check_mode else (_pppoe_binary ~ ' file %s dryrun') }}"
+  register: _pppoe_peers
+  loop: "{{ _pppoe_present }}"
+  loop_control:
+    loop_var: _pppoe_name
+  notify: "MMN pppoe - Redial changed connections"
+
+- name: "MMN pppoe - Enable and start connections"
+  ansible.builtin.systemd:
+    name: "pppoe@{{ _pppoe_name }}.service"
+    enabled: true
+    state: started
+    daemon_reload: "{{ _pppoe_unit is changed }}"
+  register: _pppoe_started
+  loop: "{{ _pppoe_present }}"
+  loop_control:
+    loop_var: _pppoe_name
+  when: not (ansible_check_mode and _pppoe_unit is changed)

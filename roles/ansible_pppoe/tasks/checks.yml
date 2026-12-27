@@ -1,0 +1,46 @@
+---
+- name: "MMN pppoe - Validate platform"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['service_mgr'] | default('systemd') == 'systemd'
+    fail_msg: "This role needs systemd, but {{ inventory_hostname }} uses {{ ansible_facts['service_mgr'] | default('something else') }}."
+    quiet: true
+
+# The name is part of file names, of the systemd unit and of the interface
+- name: "MMN pppoe - Validate names"
+  ansible.builtin.assert:
+    that:
+      - _pppoe_name is match('^[a-zA-Z0-9_]+$')
+    fail_msg: "The name of the connection \"{{ _pppoe_name }}\" may only contain letters, digits and underscores."
+    quiet: true
+  loop: "{{ _pppoe_merged.keys() | list }}"
+  loop_control:
+    loop_var: _pppoe_name
+
+- name: "MMN pppoe - Validate connections"
+  ansible.builtin.assert:
+    that:
+      - _pppoe_connection.state == 'present'
+      - _pppoe_connection.device | default('') | length > 0
+      - _pppoe_connection.username | default('') | length > 0
+      - _pppoe_connection.password | default('') | length > 0
+      - _pppoe_connection.password | default('') is not search('[\r\n]')
+      - _pppoe_connection.ifname | length <= 15
+      - _pppoe_connection.mtu | int >= 1280
+      - _pppoe_connection.mtu | int <= 1500
+    fail_msg: >-
+      The connection "{{ _pppoe_name }}" needs device, username and password. The password has to be a single line, the
+      name of the interface ({{ _pppoe_connection.ifname }}) must not be longer than 15 characters, mtu has to be
+      between 1280 and 1500 and state is either present or absent.
+    quiet: true
+  loop: "{{ _pppoe_present }}"
+  loop_control:
+    loop_var: _pppoe_name
+
+- name: "MMN pppoe - Show connections"
+  ansible.builtin.debug:
+    msg: "{{ _pppoe_connection | combine({'password': '***'}) }}"
+  loop: "{{ _pppoe_present }}"
+  loop_control:
+    loop_var: _pppoe_name
+  when: mmn_verbose | default(false) | bool

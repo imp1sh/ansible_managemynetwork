@@ -1,0 +1,20 @@
+---
+# PPPoE connections, "all" is a valid group key. Precedence: default < group < host
+pppoe_connectionsgroup: {}
+pppoe_connectionshost: {}
+
+# Attributes of every connection
+pppoe_connectiondefault:
+  # Set to absent to remove a connection
+  state: "present"
+  mtu: 1492
+  ipv6: true
+  # pppd does not replace a default route that already exists
+  defaultroute: true
+  # The line is considered dead after interval * failure seconds without an answer
+  lcp_echo_interval: 10
+  lcp_echo_failure: 3
+  # Seconds before the next attempt
+  holdoff: 10
+  # Additional lines for pppd, see pppd(8)
+  options: []

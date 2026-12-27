@@ -1,0 +1,4 @@
+---
+_pppoe_packages: ["ppp"]
+_pppoe_binary: "/usr/sbin/pppd"
+_pppoe_pathpeers: "/etc/ppp/peers"

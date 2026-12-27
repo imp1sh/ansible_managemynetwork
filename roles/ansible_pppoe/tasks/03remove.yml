@@ -1,0 +1,23 @@
+---
+# Runs once per connection
+- name: "MMN pppoe - Look for configuration"
+  ansible.builtin.stat:
+    path: "{{ _pppoe_pathpeers }}/pppoe-{{ _pppoe_name }}"
+  register: _pppoe_leftover
+
+- name: "MMN pppoe - Stop and disable connection"
+  ansible.builtin.systemd:
+    name: "pppoe@{{ _pppoe_name }}.service"
+    enabled: false
+    state: stopped
+  when: _pppoe_leftover.stat.exists
+
+- name: "MMN pppoe - Remove configuration"
+  ansible.builtin.file:
+    path: "{{ _pppoe_pathpeers }}/{{ file }}"
+    state: absent
+  loop:
+    - "pppoe-{{ _pppoe_name }}.secret"
+    - "pppoe-{{ _pppoe_name }}"
+  loop_control:
+    loop_var: file
