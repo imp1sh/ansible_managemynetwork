@@ -1,0 +1,16 @@
+---
+# "all" is not part of group_names. If groups set the same parameter, the alphabetically last one wins.
+- name: "MMN sysctl - Merge parameters from all groups this host is a member of"
+  ansible.builtin.set_fact:
+    _sysctl_paramsmergedgroup: >-
+      {{ (['all'] + (group_names | sort)) | select('in', sysctl_paramsgroup)
+      | map('extract', sysctl_paramsgroup) | list | combine }}
+
+- name: "MMN sysctl - Merge parameters of groups and host"
+  ansible.builtin.set_fact:
+    _sysctl_params: "{{ _sysctl_paramsmergedgroup | combine(sysctl_paramshost) }}"
+
+- name: "MMN sysctl - Show merged parameters"
+  ansible.builtin.debug:
+    var: _sysctl_params
+  when: mmn_verbose | default(false) | bool
