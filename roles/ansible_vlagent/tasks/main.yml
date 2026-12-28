@@ -1,0 +1,23 @@
+---
+- name: "MMN vlagent - Is podman_containers defined?"
+  when: podman_containers is defined
+  become: true
+  block:
+    - name: "MMN vlagent - Run input checks"
+      ansible.builtin.include_tasks: checks.yml
+
+    - name: "MMN vlagent - Prepare container"
+      ansible.builtin.include_tasks: 01container.yml
+
+    - name: "MMN vlagent - Send the journal"
+      ansible.builtin.include_tasks: 02journald.yml
+      when: vlagent_journald_upload | bool
+
+    - name: "MMN vlagent - Do not send the journal"
+      ansible.builtin.include_tasks: 03remove.yml
+      when: not vlagent_journald_upload | bool
+
+- name: "MMN vlagent - Skip status feedback"
+  ansible.builtin.debug:
+    msg: "The role vlagent did not run on host {{ inventory_hostname }} because the var podman_containers is not set."
+  when: podman_containers is not defined

@@ -1,0 +1,34 @@
+---
+- name: "MMN vlagent - Validate container"
+  ansible.builtin.assert:
+    that:
+      - _vlagent_container.image is defined
+    fail_msg: "There is no container \"{{ vlagent_containername }}\" in podman_containers, see vlagent_containername."
+    quiet: true
+
+- name: "MMN vlagent - Validate destination"
+  ansible.builtin.assert:
+    that:
+      - _vlagent_command is search('-remoteWrite\.url=\S')
+    fail_msg: "The command of the container \"{{ vlagent_containername }}\" needs -remoteWrite.url=https://<VictoriaLogs>/insert/native."
+    quiet: true
+
+# vlagent works without it, but forgets everything that is not delivered yet
+- name: "MMN vlagent - Validate buffer"
+  ansible.builtin.assert:
+    that:
+      - _vlagent_mount | length > 0
+      - _vlagent_command is search('-(remoteWrite\.)?tmpDataPath=' ~ (_vlagent_mount | regex_escape) ~ '(/|\s|$)')
+    fail_msg: >-
+      The container "{{ vlagent_containername }}" has to mount {{ vlagent_path_data }} (vlagent_path_data) and its command
+      needs -tmpDataPath with the path inside of the container.
+    quiet: true
+
+- name: "MMN vlagent - Validate vlagent_journald_url variable"
+  ansible.builtin.assert:
+    that:
+      - vlagent_journald_url is match('https?://\S+/insert/journald$')
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: "vlagent_journald_upload needs a host with systemd and a vlagent_journald_url that ends with /insert/journald."
+    quiet: true
+  when: vlagent_journald_upload | bool

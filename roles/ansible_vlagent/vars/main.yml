@@ -1,0 +1,19 @@
+---
+# Package and service have the same names on all distributions with systemd
+_vlagent_journald_packages: ["systemd-journal-remote"]
+_vlagent_journald_service: "systemd-journal-upload"
+_vlagent_journald_config: "/etc/systemd/journal-upload.conf.d/mmn-vlagent.conf"
+_vlagent_journald_dropin: "/etc/systemd/system/systemd-journal-upload.service.d/mmn-vlagent.conf"
+
+# podman_containers_all is the complete list if podman_limited_containers is set
+_vlagent_container: >-
+  {{ podman_containers_all | default(podman_containers | default([])) | rejectattr('state', 'equalto', 'absent')
+  | selectattr('name', 'equalto', vlagent_containername) | first | default({}) }}
+_vlagent_command: >-
+  {{ _vlagent_container.command | default('') if _vlagent_container.command | default('') is string
+  else _vlagent_container.command | join(' ') }}
+_vlagent_volumes: "{{ [_vlagent_container.volume | default([]), _vlagent_container.volumes | default([])] | flatten }}"
+# Path of vlagent_path_data inside of the container
+_vlagent_mount: >-
+  {{ _vlagent_volumes | map('split', ':') | selectattr(0, 'in', [vlagent_path_data, vlagent_path_data ~ '/'])
+  | map(attribute=1) | first | default('') | regex_replace('/+$', '') }}

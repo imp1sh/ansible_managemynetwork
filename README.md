@@ -74,6 +74,7 @@ This collection will offer support for:
 | [ansible_sudo](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_sudo/README.md) | yes | — | — |
 | [ansible_sysctl](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_sysctl/README.md) | yes | — | — |
 | [ansible_users](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_users/README.md) | yes | yes | yes |
+| [ansible_vlagent](https://github.com/imp1sh/ansible_managemynetwork/blob/main/roles/ansible_vlagent/README.md) | yes | — | — |
 | [ansible_zabbixagent](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_zabbixagent) | yes | yes | yes |
 
 > This collection grew over time and contains more roles than listed above. Only the roles listed here are considered *ready for production*. Unlisted roles will be removed or lifted to the same quality standard in the future. Until that point is reached the released version will stay below 1.x.

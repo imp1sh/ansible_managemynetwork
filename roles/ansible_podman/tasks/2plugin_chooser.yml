@@ -212,3 +212,12 @@
     - podman_container_plugin_radvd is defined
     - podman_containers is defined
     - _podman_containers_for_plugins | rejectattr('state', 'equalto', 'absent') | list | map(attribute='name') | intersect(podman_container_plugin_radvd) | length > 0
+
+# VLAGENT
+- name: "MMN Podman - Plugin vlagent"
+  ansible.builtin.include_tasks:
+    file: plugin_vlagent.yml
+  when:
+    - podman_container_plugin_vlagent is defined
+    - podman_containers is defined
+    - _podman_containers_for_plugins | rejectattr('state', 'equalto', 'absent') | list | map(attribute='name') | intersect(podman_container_plugin_vlagent) | length > 0

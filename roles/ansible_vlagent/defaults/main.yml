@@ -1,0 +1,11 @@
+---
+# Name in podman_containers
+vlagent_containername: "vlagent0"
+# Directory on the host for logs that could not be delivered yet. Mount it and
+# point -tmpDataPath to it, or they are lost when the container is replaced.
+vlagent_path_data: "/mnt/cntr/unsynced/vlagent/0/data"
+
+# Send the journal of the host to vlagent, with systemd-journal-upload
+vlagent_journald_upload: true
+# Has to match -httpListenAddr of the container
+vlagent_journald_url: "http://127.0.0.1:9429/insert/journald"

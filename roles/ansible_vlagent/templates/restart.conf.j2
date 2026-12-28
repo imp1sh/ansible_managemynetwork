@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# Without this the service gives up for good when vlagent is away for a second
+[Unit]
+StartLimitIntervalSec=0
+
+[Service]
+RestartSec=5

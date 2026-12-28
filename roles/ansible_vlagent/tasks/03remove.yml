@@ -1,0 +1,22 @@
+---
+- name: "MMN vlagent - Look for configuration of journal upload"
+  ansible.builtin.stat:
+    path: "{{ _vlagent_journald_config }}"
+  register: _vlagent_leftover
+
+- name: "MMN vlagent - Stop and disable journal upload"
+  ansible.builtin.systemd:
+    name: "{{ _vlagent_journald_service }}"
+    enabled: false
+    state: stopped
+  when: _vlagent_leftover.stat.exists
+
+- name: "MMN vlagent - Remove configuration of journal upload"
+  ansible.builtin.file:
+    path: "{{ file }}"
+    state: absent
+  loop:
+    - "{{ _vlagent_journald_dropin }}"
+    - "{{ _vlagent_journald_config }}"
+  loop_control:
+    loop_var: file

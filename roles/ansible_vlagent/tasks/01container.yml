@@ -1,0 +1,8 @@
+---
+- name: "MMN vlagent - Make sure data directory exists"
+  ansible.builtin.file:
+    path: "{{ vlagent_path_data }}"
+    state: directory
+    owner: "root"
+    group: "root"
+    mode: "0700"

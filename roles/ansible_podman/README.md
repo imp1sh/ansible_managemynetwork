@@ -437,6 +437,7 @@ Supported plugin:
 | smokeping | [imp1sh.ansible_managemynetwork.ansible_smokeping](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_smokeping) | Renders the Smokeping config (`*** Section ***` grammar, `+`/`++` target tree, tables) for the smokeping container |
 | kea | [imp1sh.ansible_managemynetwork.ansible_kea](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_kea) | Renders and validates the configuration of the Kea DHCPv4, DHCPv6 and DDNS containers. Example in the README of the role |
 | radvd | [imp1sh.ansible_managemynetwork.ansible_radvd](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_radvd) | Renders and validates `radvd.conf` for the radvd container. Example in the README of the role |
+| vlagent | [imp1sh.ansible_managemynetwork.ansible_vlagent](https://github.com/imp1sh/ansible_managemynetwork/tree/main/roles/ansible_vlagent) | Prepares the buffer of the vlagent container and sends the journal of the host to it, for VictoriaLogs. Example in the README of the role |
 | cacert | planned | |
 
 ### borgmatic

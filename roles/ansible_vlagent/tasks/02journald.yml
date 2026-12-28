@@ -1,0 +1,56 @@
+---
+# ansible_packages always refreshes the package cache. Only call it when something
+# is missing, so the role also works while the uplink is down.
+- name: "MMN vlagent - Gather installed packages"
+  ansible.builtin.package_facts:
+
+- name: "MMN vlagent - Set missing packages for installrole var"
+  ansible.builtin.set_fact:
+    packages_installrole: "{{ _vlagent_journald_packages | difference(ansible_facts['packages'].keys() | list) }}"
+
+- name: "MMN vlagent - Call packages role"
+  ansible.builtin.include_role:
+    name: imp1sh.ansible_managemynetwork.ansible_packages
+  when: packages_installrole | length > 0
+
+- name: "MMN vlagent - Make sure directories for journal upload exist"
+  ansible.builtin.file:
+    path: "{{ file | dirname }}"
+    state: directory
+    owner: "root"
+    group: "root"
+    mode: "0755"
+  loop:
+    - "{{ _vlagent_journald_config }}"
+    - "{{ _vlagent_journald_dropin }}"
+  loop_control:
+    loop_var: file
+  register: _vlagent_directories
+
+# In check mode the directories have not been created
+- name: "MMN vlagent - Deploy configuration of journal upload"
+  ansible.builtin.template:
+    src: "{{ file.src }}"
+    dest: "{{ file.dest }}"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  loop:
+    - src: "journal-upload.conf.j2"
+      dest: "{{ _vlagent_journald_config }}"
+    - src: "restart.conf.j2"
+      dest: "{{ _vlagent_journald_dropin }}"
+  loop_control:
+    loop_var: file
+    label: "{{ file.dest }}"
+  notify: "MMN vlagent - Restart journal upload"
+  when: not (ansible_check_mode and _vlagent_directories is changed)
+
+# The container may not be running yet, the service tries again until it is
+- name: "MMN vlagent - Enable and start journal upload"
+  ansible.builtin.systemd:
+    name: "{{ _vlagent_journald_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not (ansible_check_mode and packages_installrole | length > 0)

@@ -52,7 +52,8 @@
       ( podman_container_plugin_smokeping is defined ) or
       ( podman_container_plugin_garage is defined ) or
       ( podman_container_plugin_kea is defined ) or
-      ( podman_container_plugin_radvd is defined )
+      ( podman_container_plugin_radvd is defined ) or
+      ( podman_container_plugin_vlagent is defined )
     - podman_containers is defined
     - not podman_runimagebuilder | default(false) | bool
 
