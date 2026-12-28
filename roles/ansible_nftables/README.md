@@ -981,7 +981,9 @@ The messages are in the kernel log, `journalctl -k`. The prefix tells which poli
 | `reject WAN out: ` | from this host to `WAN`, or between two devices of `WAN` | `log` of `WAN` |
 | `reject input: `, `reject forward: `, `reject output: ` | device without a zone | `nftables_default_log` |
 
-With the policy `DROP` they start with `drop`. Every log statement is limited to `nftables_log_limit`, `10/minute` by default, so not every packet shows up in the log.
+With the policy `DROP` they start with `drop`. Every log statement is limited to `nftables_log_limit`, `10/minute` by default, so not every packet shows up in the log. That keeps a flood of packets from filling the disk and slowing the firewall down.
+
+For complete statistics set it far above what is normal, e.g. `1000/second`. Limits per second also apply to packets that arrive at once, others only allow 5 of them. `""` removes the limit, then every packet of an attack is written to the log as well.
 
 Packets that are rejected or dropped by a **rule** are not affected, set `log: true` for the rule. The only exception are rules with `dest` set to a zone and the target `REJECT` or `DROP`: they use the policy chain of that zone and are logged if the zone is. Invalid packets are dropped without a log message.
 

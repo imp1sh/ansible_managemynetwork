@@ -63,7 +63,7 @@ limit rate {{ (rate | string).split('/')[0] }}/{{ unit }} {% if burst %}burst {{
 {%- endmacro %}
 
 {% macro loglimit() -%}
-{% if nftables_log_limit %}{{ limit(nftables_log_limit) }}{% endif -%}
+{% if nftables_log_limit %}{{ limit(nftables_log_limit, burst(nftables_log_limit)) }}{% endif -%}
 {%- endmacro %}
 
 {% macro verdict(target) -%}
