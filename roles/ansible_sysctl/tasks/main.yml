@@ -1,4 +1,7 @@
 ---
+- name: "MMN sysctl - Merge parameters"
+  ansible.builtin.include_tasks: merge.yml
+
 - name: "MMN sysctl - Is any parameter defined?"
   when: _sysctl_params | length > 0
   become: true
